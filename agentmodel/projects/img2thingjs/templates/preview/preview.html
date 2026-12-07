@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>img2thingjs Preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000000; overflow: hidden; }
+    #thingjs-container { position: fixed; inset: 0; z-index: 1; background: #000; }
+    /* Full-bleed reference onion over the 3D canvas (skill § Reference underlay).
+       Same-pixel red-box; corner thumb alone is NOT underlay. */
+    #ref-underlay {
+      position: fixed; inset: 0; z-index: 2;
+      pointer-events: none;
+      display: none;
+      background: transparent;
+    }
+    body.underlay-on #ref-underlay { display: block; }
+    #ref-underlay img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center;
+      opacity: 0.40;
+    }
+    .hud {
+      position: absolute; left: 12px; top: 12px; z-index: 3;
+      padding: 10px 12px; background: rgba(0,0,0,.55); color: #eee;
+      font: 12px/1.4 "Segoe UI", "PingFang SC", sans-serif; max-width: 420px;
+      pointer-events: none;
+    }
+    /* Interactive HUD islands must opt back into clicks (parent is pointer-events:none). */
+    #stage-hud,
+    #task-hud {
+      pointer-events: auto;
+    }
+    #task-hud {
+      margin-top: 10px; padding-top: 8px;
+      border-top: 1px solid rgba(255,255,255,.12);
+      max-width: 280px;
+    }
+    .task-title {
+      font-size: 11px; color: rgba(255,255,255,.55);
+      letter-spacing: .04em; margin-bottom: 4px;
+    }
+    /* Default: task/agent log panel stays collapsed until user expands */
+    #task-hud.task-hud-collapsed .task-hud-body { display: none; }
+    .task-headline {
+      color: #fff; font-weight: 600; margin-bottom: 6px;
+    }
+    .task-empty { color: rgba(255,255,255,.45); font-size: 11px; }
+    .task-timeline {
+      list-style: none; margin: 0; padding: 0;
+      max-height: 22vh; overflow-y: auto;
+      scrollbar-width: thin;
+    }
+    .task-item {
+      display: flex; align-items: baseline; gap: 6px;
+      padding: 3px 0 3px 0; color: rgba(255,255,255,.55);
+      font-size: 11px; line-height: 1.35;
+    }
+    .task-item .task-dot {
+      flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%;
+      background: rgba(255,255,255,.25); margin-top: 3px;
+    }
+    .task-item .task-label { flex: 1; }
+    .task-item .task-time { color: rgba(255,255,255,.35); font-size: 10px; }
+    .task-item.task-done { color: rgba(160,220,170,.85); }
+    .task-item.task-done .task-dot { background: rgba(120,200,140,.75); }
+    .task-item.task-active { color: rgba(255,210,120,.95); }
+    .task-item.task-active .task-dot {
+      background: rgba(255,190,60,.95);
+      box-shadow: 0 0 6px rgba(255,180,40,.65);
+      animation: task-pulse 1.4s ease-in-out infinite;
+    }
+    .task-item.task-fail { color: rgba(255,140,140,.92); }
+    .task-item.task-fail .task-dot { background: rgba(240,90,90,.85); }
+    .task-item.task-pass { color: rgba(140,230,160,.95); }
+    .task-item.task-pass .task-dot { background: rgba(80,210,110,.9); }
+    .task-item.task-pending { color: rgba(180,200,255,.78); }
+    .task-item.task-pending .task-dot { background: rgba(120,160,255,.55); }
+    .task-item.current { font-weight: 600; }
+    .agent-log-title {
+      margin-top: 10px; margin-bottom: 4px;
+      color: rgba(255,210,140,.9); font-size: 11px; letter-spacing: .04em;
+    }
+    .agent-log {
+      max-height: 28vh; overflow-y: auto;
+      padding-right: 4px;
+      scrollbar-width: thin;
+      border-top: 1px solid rgba(255,255,255,.12);
+      padding-top: 6px;
+    }
+    .agent-msg {
+      margin: 0 0 8px; padding: 6px 7px;
+      border-left: 2px solid rgba(255,255,255,.2);
+      background: rgba(0,0,0,.28);
+      border-radius: 0 3px 3px 0;
+      font-size: 11px; line-height: 1.4;
+      color: rgba(255,255,255,.78);
+      white-space: normal;
+    }
+    .agent-msg-diagnosis { border-left-color: rgba(255,180,60,.85); }
+    .agent-msg-action { border-left-color: rgba(100,190,255,.85); }
+    .agent-msg-note { border-left-color: rgba(160,160,160,.65); }
+    .agent-msg-head {
+      display: flex; justify-content: space-between; gap: 8px;
+      margin-bottom: 2px; font-size: 10px;
+      color: rgba(255,255,255,.4);
+    }
+    .agent-msg-kind { text-transform: uppercase; letter-spacing: .06em; }
+    .agent-msg-title {
+      color: rgba(255,220,160,.95); font-weight: 600; margin-bottom: 3px;
+    }
+    .agent-msg-body { word-break: break-word; }
+    @keyframes task-pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.25); opacity: .75; }
+    }
+    #stage-hud { margin-top: 8px; }
+    .stage-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+    .stage-chip {
+      padding: 2px 7px; border: 1px solid rgba(255,255,255,.2);
+      color: rgba(255,255,255,.45); border-radius: 2px; font-size: 11px;
+      user-select: none;
+    }
+    .stage-chip.done { color: #9fdfb0; border-color: rgba(120,200,140,.45); }
+    .stage-chip.current {
+      color: #fff; border-color: rgba(255,200,80,.75);
+      background: rgba(255,180,40,.22);
+    }
+    .stage-chip.clickable {
+      cursor: pointer;
+    }
+    .stage-chip.clickable:hover {
+      color: #fff;
+      border-color: rgba(255,255,255,.55);
+      background: rgba(255,255,255,.08);
+    }
+    .stage-chip.clickable.current:hover {
+      border-color: rgba(255,200,80,.9);
+      background: rgba(255,180,40,.3);
+    }
+    .stage-chip.locked {
+      cursor: not-allowed;
+      opacity: 0.45;
+    }
+    .stage-meta { color: rgba(255,255,255,.75); }
+    .camera-freeze-banner {
+      margin: 6px 0 4px;
+      padding: 5px 8px;
+      border: 1px solid rgba(255, 160, 60, .55);
+      background: rgba(255, 140, 40, .18);
+      color: rgba(255, 210, 130, .95);
+      font-size: 11px;
+      line-height: 1.35;
+      border-radius: 3px;
+    }
+    .toolbar {
+      position: absolute; right: 108px; top: 12px; z-index: 3;
+      display: flex; gap: 8px; align-items: center;
+    }
+    /* 产品：预览顶栏隐藏体块编辑器 / 续做提示词 / 底图 / 演示阶段 */
+    #btn-back-editor,
+    #btn-agent-run,
+    #btn-underlay,
+    #btn-play-stages {
+      display: none !important;
+    }
+    .axis-gizmo {
+      position: absolute; right: 8px; top: 8px; z-index: 5;
+      width: 96px; height: 96px;
+      pointer-events: auto;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, .28);
+      border: 1px solid rgba(255,255,255,.12);
+      box-sizing: border-box;
+    }
+    .axis-gizmo canvas {
+      width: 100%; height: 100%; display: block;
+      border-radius: 9px;
+    }
+    .axis-gizmo-tip {
+      display: none;
+      position: absolute; left: 50%; bottom: -22px;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      padding: 2px 8px;
+      border-radius: 3px;
+      background: rgba(0,0,0,.75);
+      color: #eee;
+      font: 11px/1.3 "Segoe UI", "PingFang SC", sans-serif;
+      pointer-events: none;
+    }
+    .axis-gizmo-tip.visible { display: block; }
+    .toolbar button {
+      pointer-events: auto;
+      border: 1px solid rgba(255,255,255,.25);
+      background: rgba(0,0,0,.65);
+      color: #f2f2f2;
+      font: 12px/1 "Segoe UI", "PingFang SC", sans-serif;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    .toolbar button:hover { background: rgba(40,40,40,.85); }
+    .toolbar button:disabled { opacity: 0.45; cursor: wait; }
+    .toolbar button.active {
+      border-color: rgba(255,200,80,.75);
+      background: rgba(255,180,40,.22);
+      color: #fff;
+    }
+    .toolbar button.agent-run {
+      border-color: rgba(76,175,112,.65);
+      background: rgba(45,90,61,.88);
+      color: #e8ffe8;
+      font-weight: 600;
+    }
+    .toolbar button.agent-run:hover { background: rgba(58,122,80,.95); }
+    #agent-run-panel {
+      display: none;
+      position: absolute; left: 12px; bottom: 12px; z-index: 6;
+      width: min(420px, calc(100vw - 24px));
+      max-height: 42vh;
+      overflow: hidden;
+      background: rgba(10,14,18,.92);
+      border: 1px solid rgba(255,255,255,.18);
+      border-radius: 8px;
+      color: #e8eaed;
+      font: 12px/1.4 "Segoe UI", "PingFang SC", sans-serif;
+      box-shadow: 0 8px 28px rgba(0,0,0,.45);
+    }
+    #agent-run-panel.open { display: flex; flex-direction: column; }
+    #agent-run-panel .arp-head {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.12);
+    }
+    #agent-run-panel .arp-title { font-weight: 600; flex: 1; }
+    #agent-run-panel .arp-badge {
+      padding: 2px 8px; border-radius: 999px; font-size: 11px;
+      background: rgba(255,180,40,.2); border: 1px solid rgba(255,200,80,.45);
+    }
+    #agent-run-panel .arp-badge.ok {
+      background: rgba(76,175,112,.22); border-color: rgba(76,175,112,.55);
+    }
+    #agent-run-panel .arp-badge.err {
+      background: rgba(200,70,70,.22); border-color: rgba(220,100,100,.55);
+    }
+    #agent-run-panel .arp-bar {
+      height: 4px; background: rgba(255,255,255,.08); margin: 0 10px;
+      border-radius: 2px; overflow: hidden;
+    }
+    #agent-run-panel .arp-bar > i {
+      display: block; height: 100%; width: 0%;
+      background: linear-gradient(90deg, #4caf70, #7ec8ff);
+      transition: width .25s ease;
+    }
+    #agent-run-panel .arp-msg {
+      padding: 8px 10px 4px; color: rgba(255,255,255,.85);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #agent-run-panel .arp-log {
+      margin: 0 0 8px; padding: 0 10px 8px;
+      overflow: auto; max-height: 28vh;
+      color: rgba(220,225,230,.88); font-family: Consolas, monospace; font-size: 11px;
+    }
+    #agent-run-panel .arp-log div { margin-bottom: 6px; opacity: .92; }
+    #agent-run-panel .arp-close {
+      border: 0; background: transparent; color: #aaa; cursor: pointer; font-size: 14px;
+    }
+    #massing-panel {
+      display: none;
+      position: fixed; right: 12px; top: 56px; z-index: 4;
+      width: 240px; padding: 10px 12px;
+      background: rgba(0,0,0,.72); color: #eee;
+      font: 12px/1.4 "Segoe UI", "PingFang SC", sans-serif;
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 6px;
+      pointer-events: auto;
+    }
+    #massing-panel .massing-title { font-weight: 600; margin-bottom: 8px; color: #ffe082; }
+    #massing-panel label { display: block; margin: 4px 0; color: rgba(255,255,255,.8); }
+    #massing-panel input, #massing-panel select {
+      width: 100%; box-sizing: border-box; margin-top: 2px;
+      background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.2);
+      border-radius: 4px; padding: 4px 6px;
+    }
+    #massing-panel .massing-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin-top: 6px;
+    }
+    #massing-panel .massing-hint {
+      margin-top: 8px; font-size: 10px; color: rgba(255,255,255,.45); line-height: 1.35;
+    }
+    body.massing-edit .toolbar #btn-massing-edit {
+      border-color: rgba(255,200,80,.75);
+      background: rgba(255,180,40,.22);
+    }
+    .ref-panel {
+      position: absolute; right: 12px; bottom: 12px; z-index: 3;
+      width: min(240px, 28vw);
+      background: rgba(0,0,0,.55);
+      border: 1px solid rgba(255,255,255,.28);
+      border-radius: 4px;
+      padding: 6px 6px 4px;
+      pointer-events: auto;
+      box-sizing: border-box;
+    }
+    /* Corner thumb is NOT underlay — hide when full-bleed underlay is on */
+    body.underlay-on .ref-panel { display: none; }
+    .ref-panel .ref-label {
+      color: rgba(255,255,255,.75);
+      font: 11px/1.2 "Segoe UI", "PingFang SC", sans-serif;
+      margin: 0 0 4px 2px;
+    }
+    .ref-panel img#ref-thumb {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 2px;
+      vertical-align: top;
+    }
+    .ref-strip {
+      display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px;
+      max-height: 80px; overflow-y: auto;
+    }
+    .ref-strip.visible { display: flex; }
+    .ref-strip button {
+      flex: 0 0 auto; padding: 0; border: 1px solid rgba(255,255,255,.25);
+      background: #111; cursor: pointer; border-radius: 2px; line-height: 0;
+    }
+    .ref-strip button.active { border-color: rgba(120,190,255,.95); box-shadow: 0 0 0 1px rgba(120,190,255,.35); }
+    .ref-strip img { width: 40px; height: 40px; object-fit: cover; display: block; border-radius: 1px; }
+    body.clean .hud,
+    body.clean .toolbar,
+    body.clean .axis-gizmo,
+    body.clean .ref-panel,
+    body.clean #ref-underlay,
+    body.clean #massing-panel { display: none !important; }
+  </style>
+</head>
+<body>
+  <script>
+    const _params = new URLSearchParams(location.search);
+    if (_params.has('clean') || _params.has('review')) document.body.classList.add('clean');
+    // Underlay: DEFAULT OFF (skill v0.2.69). Explicit ?underlay=1|on enables.
+    // ?clean / ?review always OFF (capture archive). Toolbar「底图」toggles.
+    const _ul = _params.get('underlay');
+    if (_ul === '1' || _ul === 'on') {
+      document.body.classList.add('underlay-on');
+    } else {
+      document.body.classList.remove('underlay-on');
+    }
+    // Opened from massing editor: back-link 已按产品要求隐藏，不再显示
+    // (kept for potential future ?showToolbarExtras=1)
+  </script>
+  <div id="ref-underlay" aria-hidden="true" title="参考底图叠层">
+    <img id="ref-underlay-img" src="./reference.png" alt="" />
+  </div>
+  <div class="hud">
+    <div><b>img2thingjs</b> preview</div>
+    <div id="status">loading…</div>
+    <div id="stage-hud"></div>
+    <div id="task-hud"></div>
+  </div>
+  <div class="toolbar">
+    <a id="btn-back-editor" href="/img2-editor/" hidden style="display:none;color:#cfe;text-decoration:none;padding:6px 10px;border:1px solid #3a4a3a;border-radius:6px;background:#1e2a22;font:inherit">← 体块编辑器</a>
+    <button id="btn-agent-run" type="button" class="agent-run" hidden style="display:none" title="复制命名个案续做提示词到剪贴板，粘贴到 Cursor 对话框执行">复制续做提示词</button>
+    <button id="btn-underlay" type="button" hidden style="display:none" title="全幅参考底图叠层（同像素对边）">底图</button>
+    <button id="btn-play-stages" type="button" hidden style="display:none" disabled>演示阶段</button>
+    <button id="btn-export-glb" type="button" disabled>导出 GLB</button>
+    <button id="btn-rooftop-upload" type="button" hidden style="display:none" title="上传楼顶基站参考图，用视觉模型估测天线位置">上传楼顶基站图</button>
+    <button id="btn-rooftop-analyze" type="button" hidden style="display:none" disabled title="基于已上传图片分析并放置预制天线">分析放置</button>
+    <button id="btn-rooftop-click" type="button" hidden style="display:none" title="在楼顶点选补点（手点兜底）">手点天线</button>
+    <button id="btn-rooftop-clear" type="button" hidden style="display:none" title="清除当前楼顶天线">清除基站</button>
+    <input id="rooftop-file" type="file" accept="image/png,image/jpeg,image/webp,image/*" hidden />
+  </div>
+  <div id="axis-gizmo-mount" aria-hidden="false"></div>
+  <div class="ref-panel" id="ref-panel" title="参考原图（角标；非底图；多视角可切换）">
+    <div class="ref-label" id="ref-label">原图参考</div>
+    <img id="ref-thumb" src="./reference.png" alt="reference" />
+    <div class="ref-strip" id="ref-strip" aria-label="多视角参考图"></div>
+  </div>
+  <div id="thingjs-container"></div>
+  <script src="./vendor/thing.auth.umd.min.js"></script>
+  <script type="module">
+    import { createThingModel, frameThingModelCamera } from './src/createThingModel.js';
+    import { exportThingModelGlb } from './src/exportGlb.js?v=glb-names-2';
+    import { createThingApp, resolveSceneParent, applyPreviewDefaults } from './thingjs-runtime.mjs';
+    import {
+      DEFAULT_PASS_ORDER,
+      PASS_LABELS,
+      fetchPipelineStatus,
+      fetchTaskStatus,
+      resolveActivePass,
+      renderStageHud,
+      renderTaskStatusHud,
+      startStageWatch,
+      startTaskWatch,
+      disposeModelRoot,
+      playStageProcess,
+    } from './src/stageWatch.js';
+    import { createMassingEditor } from './src/massingEditor.js';
+    import { createMassingGhost } from './src/massingGhost.js';
+    import { createAxisGizmo, FIXED_AXIS_LABELS, snapOrbitView } from './src/axisGizmo.js';
+    // rooftopAntennas: dynamic import in setupRooftopUi — missing file must NOT block capture/__REVIEW_READY
+
+    const params = new URLSearchParams(location.search);
+    const reviewMode = params.has('clean') || params.has('review');
+    const wantProcess = params.has('process') || params.get('watch') === 'play';
+    // Opt-in only (?massing=1) — default path is GLB massing reference + agent code
+    const wantMassing = !reviewMode && (
+      params.get('massing') === '1' || params.get('massing') === 'on'
+    );
+    let watchEnabled = !reviewMode && params.get('watch') !== '0';
+    let massingEditor = null;
+    let massingGhost = null;
+    let axisGizmo = null;
+    let rooftopCtrl = null;
+    let rooftopImageDataUrl = '';
+    let rooftopBusy = false;
+    let rooftopInferCase = null;
+    const statusEl = document.getElementById('status');
+    const stageHud = document.getElementById('stage-hud');
+    const taskHud = document.getElementById('task-hud');
+    const btnGlb = document.getElementById('btn-export-glb');
+    const btnPlay = document.getElementById('btn-play-stages');
+    const btnUnderlay = document.getElementById('btn-underlay');
+    const btnAgentRun = document.getElementById('btn-agent-run');
+    const btnRooftopUpload = document.getElementById('btn-rooftop-upload');
+    const btnRooftopAnalyze = document.getElementById('btn-rooftop-analyze');
+    const btnRooftopClick = document.getElementById('btn-rooftop-click');
+    const btnRooftopClear = document.getElementById('btn-rooftop-clear');
+    const rooftopFile = document.getElementById('rooftop-file');
+    const refThumb = document.getElementById('ref-thumb');
+    const refUnderlayImg = document.getElementById('ref-underlay-img');
+    const refStrip = document.getElementById('ref-strip');
+    const refLabel = document.getElementById('ref-label');
+
+    function inferCaseName() {
+      const m = location.pathname.match(/\/case\/([a-zA-Z0-9._-]+)/);
+      if (m) return m[1];
+      const parts = location.pathname.split('/').filter(Boolean);
+      // standalone serve_case: path often just /preview.html → use folder name from title/status later
+      return params.get('case') || '';
+    }
+
+    async function setupAgentRunButton() {
+      if (!btnAgentRun || reviewMode) return;
+      let caseName = inferCaseName();
+      const fromEditor = params.get('from') === 'editor';
+      let hasHandoff = fromEditor;
+      if (!hasHandoff) {
+        try {
+          const r = await fetch('./reviews/editor-handoff.json', { cache: 'no-store' });
+          hasHandoff = r.ok;
+          if (r.ok && !caseName) {
+            const j = await r.json();
+            caseName = j.case || caseName;
+          }
+        } catch (_) {}
+      }
+      if (!hasHandoff || !caseName) return;
+      // 产品要求：隐藏「复制续做提示词」；逻辑保留但不显示
+      btnAgentRun.hidden = true;
+      btnAgentRun.style.display = 'none';
+      btnAgentRun.dataset.case = caseName;
+
+      btnAgentRun.addEventListener('click', async () => {
+        btnAgentRun.disabled = true;
+        const prevLabel = btnAgentRun.textContent;
+        if (statusEl) statusEl.textContent = '正在生成续做提示词…';
+        try {
+          const res = await fetch('/api/agent-run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ case: caseName }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.ok === false) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+          }
+          const prompt = String(data.prompt || '').trim();
+          if (!prompt) throw new Error('服务端未返回提示词');
+          try {
+            await navigator.clipboard.writeText(prompt);
+          } catch (_) {
+            // Fallback for non-secure contexts
+            const ta = document.createElement('textarea');
+            ta.value = prompt;
+            ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          btnAgentRun.textContent = '已复制 ✓';
+          if (statusEl) {
+            statusEl.textContent = `已复制续做提示词 · ${caseName} — 粘贴到 Cursor 对话框执行`;
+          }
+          setTimeout(() => {
+            btnAgentRun.textContent = prevLabel || '复制续做提示词';
+          }, 2000);
+        } catch (err) {
+          console.error(err);
+          if (statusEl) statusEl.textContent = `复制失败：${err?.message || err}`;
+          btnAgentRun.textContent = prevLabel || '复制续做提示词';
+        } finally {
+          btnAgentRun.disabled = false;
+        }
+      });
+    }
+
+    let app = null;
+    let parent = null;
+    let root = null;
+    let pipeline = null;
+    let activePass = params.get('pass') || null;
+    let playing = false;
+    let refManifest = null;
+    let activeRefId = params.get('ref') || 'primary';
+
+    function refSrc(view) {
+      // Manifest schema uses `path`; older drafts used `file`.
+      const file = view?.path || view?.file;
+      if (!file) return './reference.png';
+      return file.startsWith('./') || file.startsWith('/') || file.startsWith('http')
+        ? file
+        : `./${file}`;
+    }
+
+    function findRefView(id) {
+      const views = refManifest?.views || [];
+      return views.find((v) => v.id === id) || views.find((v) => v.role === 'primary') || views[0];
+    }
+
+    function applyActiveReference(id, { pushUrl = true } = {}) {
+      const view = findRefView(id) || { id: 'primary', path: 'reference.png', file: 'reference.png', viewpoint: 'iso', role: 'primary' };
+      activeRefId = view.id || 'primary';
+      const src = refSrc(view);
+      if (refThumb) refThumb.src = src;
+      if (refUnderlayImg) refUnderlayImg.src = src;
+      if (refLabel) {
+        const vp = view.label || view.viewpoint || view.role || activeRefId;
+        refLabel.textContent = view.role === 'primary' ? `原图参考 · ${vp}` : `参考 · ${vp}`;
+      }
+      if (refStrip) {
+        refStrip.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.refId === activeRefId);
+        });
+      }
+      if (pushUrl && !reviewMode) {
+        const url = new URL(location.href);
+        if (activeRefId && activeRefId !== 'primary') url.searchParams.set('ref', activeRefId);
+        else url.searchParams.delete('ref');
+        history.replaceState(null, '', url);
+      }
+      window.__IMG2THING = window.__IMG2THING || {};
+      window.__IMG2THING.activeRefId = activeRefId;
+      window.__IMG2THING.refManifest = refManifest;
+    }
+
+    async function loadReferenceManifest() {
+      try {
+        const res = await fetch('./references.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error(String(res.status));
+        refManifest = await res.json();
+      } catch (_) {
+        refManifest = {
+          schema: 'img2thingjs.references.v1',
+          primaryId: 'primary',
+          views: [{ id: 'primary', path: 'reference.png', file: 'reference.png', role: 'primary', viewpoint: 'iso' }],
+        };
+      }
+      const views = Array.isArray(refManifest?.views) ? refManifest.views : [];
+      if (refStrip && views.length > 1 && !reviewMode) {
+        refStrip.classList.add('visible');
+        refStrip.innerHTML = '';
+        for (const v of views) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.refId = v.id;
+          btn.title = `${v.label || v.id} · ${v.viewpoint || v.role || ''}`;
+          const img = document.createElement('img');
+          img.src = refSrc(v);
+          img.alt = v.id;
+          btn.appendChild(img);
+          btn.addEventListener('click', () => applyActiveReference(v.id));
+          refStrip.appendChild(btn);
+        }
+      }
+      const want = params.get('ref') || refManifest?.primaryId || 'primary';
+      applyActiveReference(want, { pushUrl: false });
+    }
+
+    function underlayEnabled() {
+      return document.body.classList.contains('underlay-on') && !reviewMode;
+    }
+
+    function syncUnderlayUi() {
+      const on = underlayEnabled();
+      if (btnUnderlay) {
+        btnUnderlay.classList.toggle('active', on);
+        btnUnderlay.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btnUnderlay.disabled = reviewMode;
+      }
+      if (app) applyPreviewDefaults(app, { background: '#000000', clearAlpha: 1 });
+    }
+
+    function setUnderlay(on) {
+      document.body.classList.toggle('underlay-on', !!on && !reviewMode);
+      syncUnderlayUi();
+      const url = new URL(location.href);
+      if (on && !reviewMode) url.searchParams.set('underlay', '1');
+      else url.searchParams.set('underlay', '0');
+      history.replaceState(null, '', url);
+    }
+
+    /** skill v0.2.69: underlay DEFAULT OFF; only ?underlay=1|on forces on. */
+    function applyUnderlayDefaultFromPipeline(_pl) {
+      const forced = params.get('underlay');
+      if (forced === '1' || forced === 'on') {
+        setUnderlay(true);
+        return;
+      }
+      if (forced === '0' || forced === 'off') {
+        setUnderlay(false);
+        return;
+      }
+      setUnderlay(false);
+    }
+
+    function buildAxisLabels(_manifest) {
+      // Fixed convention — never take remaps from references.json
+      return { ...FIXED_AXIS_LABELS };
+    }
+
+    function passIndex(id) {
+      const order = pipeline?.passOrder?.length ? pipeline.passOrder : DEFAULT_PASS_ORDER;
+      const i = order.indexOf(id);
+      return i < 0 ? -1 : i;
+    }
+
+    function rooftopUiAllowed() {
+      if (reviewMode) return false;
+      // TModel / SkillAgent desktop client: keep only GLB export in the toolbar.
+      if (window.__TMODEL_CLIENT__ === 1 || window.__TMODEL_CLIENT__ === true) return false;
+      try {
+        if (/(?:^|;\s*)skillagent\.client=1(?:;|$)/.test(document.cookie || '')) return false;
+      } catch { /* ignore */ }
+      if (params.get('client') === '1' || params.get('client') === 'on') return false;
+      if (params.get('rooftop') === '1' || params.get('rooftop') === 'on') return true;
+      const pass = root?.userData?.sculptRuntime?.passId || activePass || '';
+      return passIndex(pass) >= passIndex('material-pass');
+    }
+
+    function syncRooftopButtons() {
+      const on = rooftopUiAllowed();
+      for (const btn of [btnRooftopUpload, btnRooftopAnalyze, btnRooftopClick, btnRooftopClear]) {
+        if (!btn) continue;
+        btn.hidden = !on;
+        btn.style.display = on ? '' : 'none';
+      }
+      if (btnRooftopAnalyze) {
+        btnRooftopAnalyze.disabled = rooftopBusy || !rooftopImageDataUrl;
+      }
+      if (btnRooftopClick) {
+        btnRooftopClick.classList.toggle('active', !!rooftopCtrl?.isClickMode?.());
+      }
+    }
+
+    async function persistRooftopDoc(extra = {}) {
+      if (!rooftopCtrl) return;
+      const ctx = typeof rooftopInferCase === 'function'
+        ? rooftopInferCase()
+        : { caseName: '', userId: '' };
+      if (!ctx.caseName) return;
+      const doc = rooftopCtrl.getDoc();
+      try {
+        await fetch('/api/img2thingjs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            action: 'rooftop-save',
+            case: ctx.caseName,
+            devices: doc.devices,
+            roof: doc.roof || rooftopCtrl.getRoof(),
+            imageDataUrl: rooftopImageDataUrl || undefined,
+            notes: extra.notes || doc.notes,
+          }),
+        });
+      } catch (err) {
+        console.warn('rooftop-save failed', err);
+      }
+    }
+
+    async function setupRooftopUi() {
+      if (reviewMode || !app) return;
+      let createRooftopAntennaController;
+      let fileToDataUrl;
+      let inferCaseFromLocation;
+      let readBrowserLlm;
+      try {
+        const mod = await import('./src/rooftopAntennas.js?v=rooftop-5');
+        createRooftopAntennaController = mod.createRooftopAntennaController;
+        fileToDataUrl = mod.fileToDataUrl;
+        inferCaseFromLocation = mod.inferCaseFromLocation;
+        readBrowserLlm = mod.readBrowserLlm;
+        rooftopInferCase = mod.inferCaseFromLocation;
+      } catch (err) {
+        console.warn('rooftop UI skipped — src/rooftopAntennas.js missing or failed', err);
+        for (const btn of [btnRooftopUpload, btnRooftopAnalyze, btnRooftopClick, btnRooftopClear]) {
+          if (!btn) continue;
+          btn.hidden = true;
+          btn.style.display = 'none';
+        }
+        return;
+      }
+      rooftopCtrl = createRooftopAntennaController({
+        app,
+        getRoot: () => root,
+        THING: window.THING,
+        statusEl,
+        onChange: () => syncRooftopButtons(),
+      });
+      await rooftopCtrl.loadSaved();
+      syncRooftopButtons();
+
+      if (btnRooftopUpload && rooftopFile) {
+        btnRooftopUpload.addEventListener('click', () => rooftopFile.click());
+        rooftopFile.addEventListener('change', async () => {
+          const file = rooftopFile.files?.[0];
+          rooftopFile.value = '';
+          if (!file) return;
+          try {
+            rooftopImageDataUrl = await fileToDataUrl(file);
+            if (btnRooftopAnalyze) btnRooftopAnalyze.disabled = false;
+            statusEl.textContent = `已选楼顶图 · ${file.name} · 点「分析放置」或「手点天线」`;
+            syncRooftopButtons();
+          } catch (err) {
+            statusEl.textContent = `读图失败：${err?.message || err}`;
+          }
+        });
+      }
+
+      if (btnRooftopAnalyze) {
+        btnRooftopAnalyze.addEventListener('click', async () => {
+          if (!rooftopImageDataUrl || rooftopBusy || !rooftopCtrl) return;
+          const ctx = inferCaseFromLocation();
+          if (!ctx.caseName) {
+            statusEl.textContent = '无法解析 case 名，请从工作区打开预览';
+            return;
+          }
+          rooftopBusy = true;
+          syncRooftopButtons();
+          statusEl.textContent = '正在用视觉模型分析楼顶天线…';
+          try {
+            const llm = readBrowserLlm(ctx.userId || 'admin', ctx.caseName);
+            const res = await fetch('/api/img2thingjs', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({
+                action: 'rooftop-analyze',
+                case: ctx.caseName,
+                imageDataUrl: rooftopImageDataUrl,
+                roof: rooftopCtrl.getRoof(),
+                llm: llm || undefined,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.ok === false) {
+              throw new Error(data.error || `HTTP ${res.status}`);
+            }
+            const devices = data.doc?.devices || [];
+            rooftopCtrl.setDevices(devices, data.doc || {});
+            statusEl.textContent =
+              `已放置 ${devices.length} 台基站` +
+              (data.doc?.notes ? ` · ${data.doc.notes}` : '') +
+              ' · 不准可用手点微调';
+          } catch (err) {
+            console.error(err);
+            statusEl.textContent = `分析失败：${err?.message || err} · 可改用手点天线`;
+          } finally {
+            rooftopBusy = false;
+            syncRooftopButtons();
+          }
+        });
+      }
+
+      if (btnRooftopClick) {
+        btnRooftopClick.addEventListener('click', () => {
+          if (!rooftopCtrl) return;
+          const next = !rooftopCtrl.isClickMode();
+          rooftopCtrl.setClickMode(next);
+          syncRooftopButtons();
+          statusEl.textContent = next
+            ? '手点模式：在楼顶点击放置天线，再点一次按钮退出'
+            : '已退出手点模式';
+        });
+      }
+
+      if (btnRooftopClear) {
+        btnRooftopClear.addEventListener('click', async () => {
+          if (!rooftopCtrl) return;
+          rooftopCtrl.setClickMode(false);
+          rooftopCtrl.clear();
+          syncRooftopButtons();
+          await persistRooftopDoc({ notes: 'cleared' });
+        });
+      }
+
+      // Persist after manual placements (debounced via click handler completion)
+      const origAdd = rooftopCtrl.addManualAtClient.bind(rooftopCtrl);
+      rooftopCtrl.addManualAtClient = (x, y) => {
+        const d = origAdd(x, y);
+        if (d) persistRooftopDoc();
+        return d;
+      };
+    }
+
+    function caseName() {
+      return (location.pathname.split('/').filter(Boolean).slice(-2, -1)[0]) || 'model';
+    }
+
+    function inferCampusCase() {
+      const path = location.pathname || '';
+      const m = path.match(/\/case\/([^/]+)\/([^/?#]+)/);
+      if (m) {
+        try {
+          return { userId: m[1], caseName: decodeURIComponent(m[2]) };
+        } catch (_) {
+          return { userId: m[1], caseName: m[2] };
+        }
+      }
+      return { userId: '', caseName: inferCaseName() };
+    }
+
+    let campusPicker = null;
+    let campusFileInput = null;
+
+    async function setupCampusPick() {
+      if (reviewMode || !app || !root) return;
+      let kind = 'building';
+      try {
+        const r = await fetch('./reviews/project-kind.json', { cache: 'no-store' });
+        if (r.ok) {
+          const j = await r.json();
+          kind = j.kind || 'building';
+        }
+      } catch (_) {}
+      if (kind !== 'campus') return;
+      if (campusPicker) {
+        campusPicker.dispose();
+        campusPicker = null;
+      }
+      let createCampusPicker;
+      try {
+        const mod = await import('./src/campusPick.js?v=campus-3');
+        createCampusPicker = mod.createCampusPicker || mod.default;
+      } catch (err) {
+        console.warn('campus pick skipped', err);
+        return;
+      }
+      let knownUnitIds = [];
+      try {
+        const ur = await fetch('./reviews/campus-units.json', { cache: 'no-store' });
+        if (ur.ok) {
+          const uj = await ur.json();
+          knownUnitIds = (uj.units || [])
+            .map((u) => u.massName || u.id)
+            .filter(Boolean);
+        }
+      } catch (_) {}
+      const container = document.getElementById('thingjs-container');
+      if (!container) return;
+      if (!campusFileInput) {
+        campusFileInput = document.createElement('input');
+        campusFileInput.type = 'file';
+        campusFileInput.accept = 'image/*,.heic,.heif,.webp';
+        campusFileInput.multiple = true;
+        campusFileInput.hidden = true;
+        document.body.appendChild(campusFileInput);
+        let pendingUnit = '';
+        campusFileInput.addEventListener('change', async () => {
+          const files = campusFileInput.files ? Array.from(campusFileInput.files) : [];
+          campusFileInput.value = '';
+          const unitId = pendingUnit;
+          pendingUnit = '';
+          if (!unitId || !files.length) return;
+          const ctx = inferCampusCase();
+          if (!ctx.caseName) {
+            statusEl.textContent = '无法解析项目名，请从工作区打开预览';
+            return;
+          }
+          statusEl.textContent = `正在上传 ${unitId} 参考图…`;
+          const fd = new FormData();
+          fd.set('action', 'upload-unit-reference');
+          fd.set('name', ctx.caseName);
+          fd.set('unit', unitId);
+          for (const f of files) fd.append('reference', f);
+          try {
+            const res = await fetch('/api/img2thingjs', {
+              method: 'POST',
+              body: fd,
+              credentials: 'include',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.ok === false) {
+              throw new Error(data.error || `HTTP ${res.status}`);
+            }
+            const n = data.unit?.referenceCount;
+            statusEl.textContent =
+              `已为 ${unitId} 添加参考图` + (n != null ? ` · 共 ${n} 张` : '');
+          } catch (err) {
+            statusEl.textContent = `上传失败：${err?.message || err}`;
+          }
+        });
+        campusFileInput._setPendingUnit = (id) => {
+          pendingUnit = id;
+        };
+      }
+      campusPicker = createCampusPicker({
+        app,
+        root,
+        container,
+        statusEl,
+        knownUnitIds,
+        onAddReferences: (unitId) => {
+          campusFileInput._setPendingUnit?.(unitId);
+          campusFileInput.click();
+        },
+      });
+      if (!campusPicker.unitCount) {
+        statusEl.textContent = '园区 · 未找到可拾取楼栋（需 mass-/bldg-/link- 分组）';
+      } else {
+        statusEl.textContent =
+          `园区 · 可拾取 ${campusPicker.unitCount} 栋（悬停高亮，右键添加参考图）`;
+      }
+    }
+
+    function lockCam(opts = {}) {
+      if (typeof frameThingModelCamera !== 'function' || !root) return;
+      frameThingModelCamera(app, root, {
+        lockControls: opts.lockControls ?? reviewMode,
+      });
+    }
+
+    function orbitSnap(view) {
+      const rc = root?.userData?.sculptRuntime?.REF_CAM
+        || app?.userData?.refCamera;
+      const target = rc?.target
+        || (() => {
+          const t = app?.camera?.target;
+          if (!t) return [0, 0.7, 0];
+          if (Array.isArray(t)) return t.slice();
+          return [Number(t.x) || 0, Number(t.y) || 0, Number(t.z) || 0];
+        })();
+      const distance = Number(rc?.orthoDistance || rc?.eyeDist
+        || app?.camera?.orthoDistance) || 4.2;
+      return snapOrbitView(app, view, { target, distance });
+    }
+
+    function findPreviewCanvas() {
+      const host = document.getElementById('div3d') || document.getElementById('canvas') || document.body;
+      const list = host.querySelectorAll('canvas');
+      let best = null;
+      let bestArea = 0;
+      for (const c of list) {
+        const w = c.width || c.clientWidth || 0;
+        const h = c.height || c.clientHeight || 0;
+        const area = w * h;
+        if (area > bestArea) {
+          bestArea = area;
+          best = c;
+        }
+      }
+      return best;
+    }
+
+    function captureCanvasDataUrl() {
+      const canvas = findPreviewCanvas();
+      if (!canvas) throw new Error('no WebGL canvas');
+      // Force a frame if the engine exposes render.
+      try {
+        app?.renderer?.render?.(app?.scene || app?.root, app?.camera);
+      } catch (_) {}
+      try {
+        app?.render?.();
+      } catch (_) {}
+      return canvas.toDataURL('image/png');
+    }
+
+    const ORBIT_VIEW_FILES = [
+      ['top', 'review-top.png'],
+      ['corner-front-right', 'review-corner-front-right.png'],
+      ['corner-front-left', 'review-corner-front-left.png'],
+    ];
+
+    let clientCaptureBusy = false;
+    let lastClientCaptureId = '';
+
+    async function fulfillClientCaptureRequest(request, views) {
+      if (!request?.id || clientCaptureBusy) return;
+      if (request.id === lastClientCaptureId) return;
+      clientCaptureBusy = true;
+      lastClientCaptureId = request.id;
+      const prevStatus = statusEl?.textContent || '';
+      try {
+        if (statusEl) statusEl.textContent = '客户端截图中…';
+        const wantPass = String(request.passId || '').trim();
+        if (wantPass && wantPass !== activePass && typeof rebuildAtPass === 'function') {
+          rebuildAtPass(wantPass);
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        if (typeof lockCam === 'function') {
+          lockCam({ lockControls: true });
+          await new Promise((r) => setTimeout(r, 200));
+        }
+
+        const images = {};
+        if (request.mode === 'orbit') {
+          const pairs = Array.isArray(views) && views.length
+            ? ORBIT_VIEW_FILES.filter(([v]) => views.includes(v))
+            : ORBIT_VIEW_FILES;
+          for (const [view, file] of pairs) {
+            const ok = orbitSnap(view);
+            if (!ok) throw new Error(`orbitSnap failed: ${view}`);
+            await new Promise((r) => requestAnimationFrame(() => r()));
+            await new Promise((r) => setTimeout(r, 280));
+            images[file] = captureCanvasDataUrl();
+          }
+        } else {
+          const outName = String(request.outRel || `renders/${request.passId || 'blockout'}.png`)
+            .replace(/^.*\//, '');
+          images[outName] = captureCanvasDataUrl();
+        }
+
+        const ctx = inferCampusCase();
+        const caseName = ctx.caseName || inferCaseName();
+        if (!caseName) throw new Error('无法解析 case 名');
+        const res = await fetch('/api/img2thingjs', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'client-capture-complete',
+            case: caseName,
+            id: request.id,
+            images,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        if (statusEl) statusEl.textContent = '客户端截图已上传';
+        try {
+          parent.postMessage(
+            { type: 'client-capture-result', ok: true, case: caseName, id: request.id },
+            '*',
+          );
+        } catch (_) {}
+        setTimeout(() => {
+          if (statusEl && statusEl.textContent === '客户端截图已上传') {
+            statusEl.textContent = prevStatus;
+          }
+        }, 2000);
+      } catch (err) {
+        console.warn('[client-capture]', err);
+        if (statusEl) {
+          statusEl.textContent = `客户端截图失败：${err?.message || err}`;
+        }
+        try {
+          parent.postMessage(
+            {
+              type: 'client-capture-result',
+              ok: false,
+              message: String(err?.message || err),
+              id: request.id,
+            },
+            '*',
+          );
+        } catch (_) {}
+        // Allow retry on next poll if server request still pending.
+        lastClientCaptureId = '';
+      } finally {
+        clientCaptureBusy = false;
+      }
+    }
+
+    function startClientCaptureWatch() {
+      const tick = async () => {
+        if (clientCaptureBusy || document.hidden) return;
+        const ctx = inferCampusCase();
+        const caseName = ctx.caseName || inferCaseName();
+        if (!caseName || !window.__REVIEW_READY) return;
+        try {
+          const res = await fetch(
+            `/api/img2thingjs?action=client-capture-pending&case=${encodeURIComponent(caseName)}`,
+            { credentials: 'include', cache: 'no-store' },
+          );
+          if (!res.ok) return;
+          const data = await res.json().catch(() => ({}));
+          if (data?.request?.status === 'pending') {
+            await fulfillClientCaptureRequest(data.request, data.views);
+          }
+        } catch (_) {
+          /* ignore transient */
+        }
+      };
+      setInterval(tick, 1200);
+      setTimeout(tick, 800);
+    }
+
+    function publishHooks() {
+      window.__IMG2THING = {
+        app,
+        root,
+        parent,
+        lockCam,
+        orbitSnap,
+        passId: root?.userData?.sculptRuntime?.passId || activePass,
+        nodeCount: Object.keys(root?.userData?.sculptRuntime?.nodes || {}).length,
+        exportGlb: (opts) => exportThingModelGlb(app, root, opts),
+        rebuildAtPass,
+        pipeline,
+        underlay: underlayEnabled,
+        setUnderlay,
+        activeRefId,
+        refManifest,
+        setActiveReference: applyActiveReference,
+        massingEditor,
+        massingGhost,
+        axisGizmo,
+        rooftop: rooftopCtrl,
+      };
+      window.__REVIEW_READY = true;
+    }
+
+    function updateStatusLine(extra = '') {
+      const pass = root?.userData?.sculptRuntime?.passId || activePass || '?';
+      const nodes = Object.keys(root?.userData?.sculptRuntime?.nodes || {}).length;
+      const ul = underlayEnabled() ? ' · 底图' : '';
+      statusEl.textContent = `ready · ${root?.name || 'model'} · ${pass}` +
+        (nodes ? ` · nodes ${nodes}` : '') +
+        ul +
+        (extra ? ` · ${extra}` : '');
+    }
+
+    function refreshTaskHud(taskStatus) {
+      renderTaskStatusHud(taskHud, taskStatus);
+    }
+
+    async function loadTaskHud() {
+      const taskStatus = await fetchTaskStatus();
+      refreshTaskHud(taskStatus);
+      return taskStatus;
+    }
+
+    function refreshStageHud(watching) {
+      const order = pipeline?.passOrder?.length ? pipeline.passOrder : DEFAULT_PASS_ORDER;
+      const pipelineCurrent = pipeline?.currentPass || 'blockout';
+      renderStageHud(stageHud, {
+        passOrder: order,
+        currentPass: pipelineCurrent,
+        viewingPass: activePass || pipelineCurrent,
+        completedPasses: pipeline?.completedPasses || [],
+        version: pipeline?.version,
+        watching: !!watching,
+        cameraLocked: pipeline?.cameraLocked !== false,
+      });
+    }
+
+    function selectStagePass(passId) {
+      if (!passId || !app || playing) return;
+      // 手动点阶段 = 取消自动跟随，避免立刻被 pipeline 拉回去
+      params.set('pass', passId);
+      params.set('follow', '0');
+      try {
+        const url = new URL(location.href);
+        url.searchParams.set('pass', passId);
+        url.searchParams.set('follow', '0');
+        history.replaceState({}, '', url.toString());
+      } catch (_) {}
+      rebuildAtPass(passId);
+      const label = PASS_LABELS[passId] || passId;
+      statusEl.textContent = `查看阶段 · ${label}`;
+      updateStatusLine(`view ${passId}`);
+    }
+
+    function bindStageHudClicks() {
+      if (!stageHud || stageHud.dataset.clickBound === '1') return;
+      stageHud.dataset.clickBound = '1';
+      stageHud.addEventListener('click', (ev) => {
+        const chip = ev.target?.closest?.('.stage-chip.clickable');
+        if (!chip) return;
+        const passId = chip.getAttribute('data-pass');
+        if (!passId || passId === activePass) return;
+        selectStagePass(passId);
+      });
+      stageHud.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        const chip = ev.target?.closest?.('.stage-chip.clickable');
+        if (!chip) return;
+        ev.preventDefault();
+        const passId = chip.getAttribute('data-pass');
+        if (!passId || passId === activePass) return;
+        selectStagePass(passId);
+      });
+    }
+
+    function rebuildAtPass(passId) {
+      const savedDevices = rooftopCtrl?.getDevices?.() || null;
+      disposeModelRoot(root);
+      root = null;
+      activePass = passId;
+      root = createThingModel(app, { parent, passId });
+      lockCam();
+      if (rooftopCtrl && savedDevices?.length) {
+        rooftopCtrl.setDevices(savedDevices);
+      } else if (rooftopCtrl) {
+        rooftopCtrl.rebuild();
+      }
+      if (campusPicker) {
+        campusPicker.dispose();
+        campusPicker = null;
+        void setupCampusPick();
+      }
+      publishHooks();
+      updateStatusLine();
+      refreshStageHud(watchEnabled);
+      syncRooftopButtons();
+      return root;
+    }
+
+    async function runProcessDemo() {
+      if (playing || !app) return;
+      playing = true;
+      if (btnPlay) btnPlay.disabled = true;
+      const order = (pipeline?.passOrder?.length ? pipeline.passOrder : DEFAULT_PASS_ORDER)
+        .filter((id) => id !== 'optimization-pass');
+      const upTo = resolveActivePass(pipeline, params.get('pass')) || order[order.length - 1];
+      try {
+        await playStageProcess({
+          passOrder: order,
+          upToPass: upTo,
+          delayMs: Number(params.get('processDelay') || 1100),
+          rebuildFn: (passId) => { rebuildAtPass(passId); },
+          onStep: (passId) => {
+            statusEl.textContent = `重建过程 · ${passId}`;
+          },
+        });
+        updateStatusLine('process done');
+      } finally {
+        playing = false;
+        if (btnPlay && !reviewMode) btnPlay.disabled = false;
+      }
+    }
+
+    try {
+      if (!window.THING) throw new Error('THING runtime missing');
+      app = createThingApp({ containerId: 'thingjs-container' });
+      applyPreviewDefaults(app, { background: '#000000', clearAlpha: 1 });
+      parent = resolveSceneParent(app);
+
+      pipeline = await fetchPipelineStatus();
+      activePass = resolveActivePass(pipeline, params.get('pass'));
+      applyUnderlayDefaultFromPipeline(pipeline);
+      await loadReferenceManifest();
+
+      root = createThingModel(app, activePass ? { parent, passId: activePass } : { parent });
+      if (!activePass) {
+        activePass = root?.userData?.sculptRuntime?.passId || 'blockout';
+      }
+      lockCam();
+      syncUnderlayUi();
+      publishHooks();
+      updateStatusLine(watchEnabled ? 'watching' : '');
+      refreshStageHud(watchEnabled);
+      bindStageHudClicks();
+      // flyTo resets pose/projection asynchronously — re-lock initial view on every load
+      requestAnimationFrame(lockCam);
+      setTimeout(lockCam, 200);
+      setTimeout(lockCam, 800);
+      if (reviewMode) {
+        setTimeout(() => lockCam({ lockControls: true }), 1600);
+      }
+      if (!reviewMode) {
+        await loadTaskHud();
+      }
+      await setupAgentRunButton();
+      await setupRooftopUi();
+      await setupCampusPick();
+
+      if (!reviewMode && !axisGizmo) {
+        const mount = document.getElementById('axis-gizmo-mount');
+        axisGizmo = createAxisGizmo({
+          app,
+          mount,
+          labels: buildAxisLabels(refManifest),
+          getTarget: () => {
+            const rc = root?.userData?.sculptRuntime?.REF_CAM
+              || app?.userData?.refCamera;
+            if (rc?.target) return rc.target;
+            const t = app?.camera?.target;
+            if (!t) return [0, 0.7, 0];
+            if (Array.isArray(t)) return t.slice();
+            return [Number(t.x) || 0, Number(t.y) || 0, Number(t.z) || 0];
+          },
+          getDistance: () => {
+            const rc = root?.userData?.sculptRuntime?.REF_CAM
+              || app?.userData?.refCamera;
+            return rc?.orthoDistance || rc?.eyeDist || Number(app?.camera?.orthoDistance) || 4.2;
+          },
+          onSnap: (axisId) => {
+            updateStatusLine(`view ${axisId}`);
+          },
+        });
+        publishHooks();
+      }
+
+      if (btnUnderlay && !reviewMode) {
+        btnUnderlay.addEventListener('click', () => {
+          setUnderlay(!underlayEnabled());
+          updateStatusLine(watchEnabled ? 'watching' : '');
+        });
+      }
+
+      if (btnGlb && !reviewMode) {
+        btnGlb.disabled = false;
+        btnGlb.addEventListener('click', async () => {
+          const prev = statusEl.textContent;
+          btnGlb.disabled = true;
+          statusEl.textContent = 'exporting GLB…';
+          try {
+            const info = await exportThingModelGlb(app, root, {
+              filename: `${caseName()}.glb`,
+              onlyVisible: true,
+            });
+            const mb = (info.byteLength / (1024 * 1024)).toFixed(2);
+            statusEl.textContent = `exported · ${mb} MB` +
+              (info.hasTextures ? '' : ' · maps may be materials-only');
+            setTimeout(() => { statusEl.textContent = prev; }, 3500);
+          } catch (err) {
+            console.error(err);
+            statusEl.textContent = 'export failed · ' + (err?.message || err);
+          } finally {
+            btnGlb.disabled = false;
+          }
+        });
+      }
+
+      if (btnPlay && !reviewMode) {
+        btnPlay.disabled = false;
+        btnPlay.addEventListener('click', () => { runProcessDemo(); });
+      }
+
+      // Ghost massing.glb overlay (reference only; not in ?clean).
+      if (!reviewMode && document.querySelector('.toolbar')) {
+        massingGhost = createMassingGhost({
+          app,
+          parent,
+          toolbar: document.querySelector('.toolbar'),
+          statusEl,
+          url: './massing.glb',
+          enabled: params.get('ghost') !== '0',
+        });
+        await massingGhost.init();
+        publishHooks();
+      }
+
+      // Human massing editor — OPT-IN only (?massing=1). Default = GLB ref + agent code.
+      if (!reviewMode && wantMassing && document.querySelector('.toolbar')) {
+        massingEditor = createMassingEditor({
+          app,
+          parent,
+          getRoot: () => root,
+          setRoot: (r) => { root = r; publishHooks(); },
+          toolbar: document.querySelector('.toolbar'),
+          statusEl,
+          enabled: true,
+        });
+        massingEditor.syncFromFactoryNodes();
+        massingEditor.loadDraft();
+        watchEnabled = false;
+        publishHooks();
+      }
+
+      // Auto-play stage process once when ?process is set.
+      if (wantProcess && !reviewMode) {
+        setTimeout(() => { runProcessDemo(); }, 400);
+      }
+
+      // Poll pipeline-status.json; reload when agent advances a pass / bumps factory.
+      if (watchEnabled) {
+        startStageWatch({
+          intervalMs: Number(params.get('watchMs') || 1500),
+          onChange: (status, prev) => {
+            pipeline = status;
+            // from=editor 默认跟随管线；?follow=0 为手动钉住；?follow=1 强制跟随
+            const follow =
+              params.get('follow') === '1' ||
+              (params.get('from') === 'editor' && params.get('follow') !== '0') ||
+              (params.get('follow') !== '0' && !params.get('pass'));
+            const agentPassRaw = status.previewPass || status.currentPass;
+            const agentPass =
+              agentPassRaw && agentPassRaw !== 'complete' && agentPassRaw !== 'local-patch'
+                ? agentPassRaw
+                : agentPassRaw === 'local-patch'
+                  ? 'structural-pass'
+                  : null;
+            const nextPass = follow && agentPass
+              ? agentPass
+              : resolveActivePass(status, params.get('pass'));
+            refreshStageHud(true);
+            const urlPass = params.get('pass');
+            const passMismatch = !!(nextPass && urlPass && nextPass !== urlPass);
+            if (!prev) {
+              // 首帧：URL 锁在旧阶段时立刻切到管线当前阶段
+              if (follow && passMismatch) {
+                const url = new URL(location.href);
+                url.searchParams.set('pass', nextPass);
+                url.searchParams.set('v', String(status.version ?? Date.now()));
+                if (params.has('underlay')) {
+                  url.searchParams.set('underlay', underlayEnabled() ? '1' : '0');
+                }
+                statusEl.textContent = `阶段同步 · ${PASS_LABELS[nextPass] || nextPass}`;
+                location.replace(url.toString());
+              }
+              return;
+            }
+            // Do not wipe in-progress human massing edits.
+            if (massingEditor?.shouldSuppressWatch?.() || massingEditor?.isEnabled?.()) {
+              statusEl.textContent = '体块编辑中 · 已跳过自动刷新';
+              return;
+            }
+            // Full reload picks up edited createThingModel.js (ES modules).
+            const url = new URL(location.href);
+            url.searchParams.set('v', String(status.version ?? Date.now()));
+            if (nextPass) {
+              url.searchParams.set('pass', nextPass);
+            }
+            // Preserve only explicit ?underlay= preference; else let pipeline.cameraLocked decide after reload
+            if (params.has('underlay')) {
+              url.searchParams.set('underlay', underlayEnabled() ? '1' : '0');
+            } else {
+              url.searchParams.delete('underlay');
+            }
+            if (params.has('massing')) {
+              url.searchParams.set('massing', params.get('massing'));
+            }
+            statusEl.textContent = `阶段更新 · 刷新中…`;
+            location.replace(url.toString());
+          },
+        });
+      }
+
+      // Poll task-status.json; update left timeline without full reload.
+      if (!reviewMode && params.get('taskWatch') !== '0') {
+        startTaskWatch({
+          intervalMs: Number(params.get('watchMs') || 1500),
+          onUpdate: (taskStatus) => { refreshTaskHud(taskStatus); },
+        });
+      }
+
+      // Client-side capture: fulfill server requests on this warm WebGL tab
+      // (agent prefers this over Playwright). Skip ?clean/?review (server capture).
+      if (!reviewMode && params.get('clientCapture') !== '0') {
+        startClientCaptureWatch();
+      }
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = String(err && err.message ? err.message : err);
+      window.__REVIEW_ERROR = String(err && err.message ? err.message : err);
+    }
+  </script>
+</body>
+</html>

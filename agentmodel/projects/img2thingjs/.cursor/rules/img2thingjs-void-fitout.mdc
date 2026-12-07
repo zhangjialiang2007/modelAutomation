@@ -1,0 +1,26 @@
+# ThingJS · 阶段合同（对齐 Blender · 硬）
+
+只约束 **ThingJS / createThingModel.js** 案；不动 Blender bpy。
+
+## 口令
+
+**体块 = 外包络；结构 = 真 inset + 凹凸 cue；口内与 facade 留给造型。**  
+**硬门禁过 ≠ 放行；须 `review_img2thingjs_stage`。**  
+**卡住先 `unstick_img2thingjs_case`；assets 齐未挂可机械挂图。**
+
+## 必须
+
+1. **体块**：只做整体外包络（栋数/W·H·D/进深）+ Orthographic；剪影不像只调尺寸/分段。  
+2. derive 清单填 `voidOrganization`（continuous_band / local_openings / storey_setback / courtyard / mixed / none）。  
+3. 结构档：改 podium/shaft 的 D/position 真凹；柱/soffit/出挑可。  
+4. 造型分批：Fitout（`GLASS_PLACEMENT=surface|recess_lip`）→ 环楼 facade → 点缀/`FORM_ACCENT_SKIP`。  
+5. 硬绿后 `review_img2thingjs_stage`；未验收禁止进下一档 / 禁止叠写。
+
+## 禁止
+
+1. **体块档**挖斜向退台 / 螺旋廊 / 主凹 / 柱廊 cue（留给 structural）。  
+2. `mass-*-recess` 深色贴面盒冒充内凹。  
+3. 结构档塞 deck / glass-skin / 密 mullion / `facade-*` 板。  
+4. 跳过 stage-review 冲材质。  
+5. 伪造 stage-review / structural-parts 过关 JSON。  
+6. 用 `gen_facade_maps` 冲孔终态交差。

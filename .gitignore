@@ -1,0 +1,43 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+out/
+.next/
+.vite/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# Python 运行产物
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+
+# 环境变量与本地配置（保留示例文件）
+.env
+.env.*
+!.env.example
+*.local
+
+# 日志与缓存
+*.log
+logs/
+.cache/
+.parcel-cache/
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ThingJS 运行时为第三方二进制，受优锘许可约束，不纳入仓库。
+# 本地预览请按 agentmodel/projects/img2thingjs/NOTICE 自行获取并放置。
+agentmodel/projects/img2thingjs/vendor/thing.auth.umd.min.js
+agentmodel/projects/img2thingjs/templates/preview/vendor/thing.auth.umd.min.js

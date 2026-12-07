@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>img2thingjs Preview — ModernBuilding</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000000; overflow: hidden; }
+    #thingjs-container { position: fixed; inset: 0; z-index: 0; }
+    .hud {
+      position: absolute; left: 12px; top: 12px; z-index: 2;
+      padding: 10px 12px; background: rgba(0,0,0,.55); color: #eee;
+      font: 12px/1.4 "Segoe UI", "PingFang SC", sans-serif; max-width: 420px;
+      pointer-events: none;
+    }
+    #stage-hud { margin-top: 8px; }
+    .stage-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+    .stage-chip {
+      padding: 2px 7px; border: 1px solid rgba(255,255,255,.2);
+      color: rgba(255,255,255,.45); border-radius: 2px; font-size: 11px;
+    }
+    .stage-chip.done { color: #9fdfb0; border-color: rgba(120,200,140,.45); }
+    .stage-chip.current {
+      color: #fff; border-color: rgba(255,200,80,.75);
+      background: rgba(255,180,40,.22);
+    }
+    .stage-meta { color: rgba(255,255,255,.75); }
+    .toolbar {
+      position: absolute; right: 12px; top: 12px; z-index: 2;
+      display: flex; gap: 8px; align-items: center;
+    }
+
+    /* 产品：预览顶栏隐藏体块编辑器 / 续做提示词 / 底图 / 演示阶段 */
+    #btn-back-editor,
+    #btn-agent-run,
+    #btn-underlay,
+    #btn-play-stages {
+      display: none !important;
+    }
+    .toolbar button {
+      pointer-events: auto;
+      border: 1px solid rgba(255,255,255,.25);
+      background: rgba(0,0,0,.65);
+      color: #f2f2f2;
+      font: 12px/1 "Segoe UI", "PingFang SC", sans-serif;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    .toolbar button:hover { background: rgba(40,40,40,.85); }
+    .toolbar button:disabled { opacity: 0.45; cursor: wait; }
+    .ref-panel {
+      position: absolute; right: 12px; bottom: 12px; z-index: 2;
+      width: min(240px, 28vw);
+      background: rgba(0,0,0,.55);
+      border: 1px solid rgba(255,255,255,.28);
+      border-radius: 4px;
+      padding: 6px 6px 4px;
+      pointer-events: none;
+      box-sizing: border-box;
+    }
+    .ref-panel .ref-label {
+      color: rgba(255,255,255,.75);
+      font: 11px/1.2 "Segoe UI", "PingFang SC", sans-serif;
+      margin: 0 0 4px 2px;
+    }
+    .ref-panel img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 2px;
+      vertical-align: top;
+    }
+    body.clean .hud,
+    body.clean .toolbar,
+    body.clean .ref-panel { display: none; }
+  </style>
+</head>
+<body>
+  <script>
+    const _params = new URLSearchParams(location.search);
+    if (_params.has('clean') || _params.has('review')) document.body.classList.add('clean');
+  </script>
+  <div class="hud">
+    <div><b>img2thingjs</b> preview</div>
+    <div id="status">loading…</div>
+    <div id="stage-hud"></div>
+  </div>
+  <div class="toolbar">
+    <button id="btn-play-stages" type="button" disabled>演示阶段</button>
+    <button id="btn-export-glb" type="button" disabled>导出 GLB</button>
+  </div>
+  <div class="ref-panel" id="ref-panel" title="参考原图">
+    <div class="ref-label">原图参考</div>
+    <img id="ref-img" src="./reference.png" alt="reference" />
+  </div>
+  <div id="thingjs-container"></div>
+  <script src="./vendor/thing.auth.umd.min.js"></script>
+  <script type="module">
+    import { createThingModel, frameThingModelCamera } from './src/createThingModel.js';
+    import { exportThingModelGlb } from './src/exportGlb.js';
+    import { createThingApp, resolveSceneParent, applyPreviewDefaults } from './thingjs-runtime.mjs';
+    import {
+      DEFAULT_PASS_ORDER,
+      fetchPipelineStatus,
+      resolveActivePass,
+      renderStageHud,
+      startStageWatch,
+      disposeModelRoot,
+      playStageProcess,
+    } from './src/stageWatch.js';
+
+    const params = new URLSearchParams(location.search);
+
+    // 缓存破坏：确保参考图是最新的
+    const refImg = document.getElementById('ref-img');
+    if (refImg) {
+      refImg.src = './reference.png?v=' + Date.now();
+    }
+    const reviewMode = params.has('clean') || params.has('review');
+    const wantProcess = params.has('process') || params.get('watch') === 'play';
+    const watchEnabled = !reviewMode && params.get('watch') !== '0';
+    const statusEl = document.getElementById('status');
+    const stageHud = document.getElementById('stage-hud');
+    const btnGlb = document.getElementById('btn-export-glb');
+    const btnPlay = document.getElementById('btn-play-stages');
+
+    let app = null;
+    let parent = null;
+    let root = null;
+    let pipeline = null;
+    let activePass = params.get('pass') || null;
+    let playing = false;
+
+    function caseName() {
+      return (location.pathname.split('/').filter(Boolean).slice(-2, -1)[0]) || 'model';
+    }
+
+    function lockCam(opts = {}) {
+      if (typeof frameThingModelCamera !== 'function' || !root) return;
+      frameThingModelCamera(app, root, {
+        lockControls: opts.lockControls ?? reviewMode,
+      });
+    }
+
+    function publishHooks() {
+      window.__IMG2THING = {
+        app, root, parent, lockCam,
+        passId: root?.userData?.sculptRuntime?.passId || activePass,
+        nodeCount: Object.keys(root?.userData?.sculptRuntime?.nodes || {}).length,
+        exportGlb: (opts) => exportThingModelGlb(app, root, opts),
+        rebuildAtPass, pipeline,
+      };
+      window.__REVIEW_READY = true;
+    }
+
+    function updateStatusLine(extra = '') {
+      const pass = root?.userData?.sculptRuntime?.passId || activePass || '?';
+      const nodes = Object.keys(root?.userData?.sculptRuntime?.nodes || {}).length;
+      statusEl.textContent = `ready · ${root?.name || 'model'} · ${pass}` +
+        (nodes ? ` · nodes ${nodes}` : '') +
+        (extra ? ` · ${extra}` : '');
+    }
+
+    function refreshStageHud(watching) {
+      const order = pipeline?.passOrder?.length ? pipeline.passOrder : DEFAULT_PASS_ORDER;
+      const current = activePass || pipeline?.currentPass || 'blockout';
+      renderStageHud(stageHud, {
+        passOrder: order, currentPass: current,
+        completedPasses: pipeline?.completedPasses || [],
+        version: pipeline?.version, watching: !!watching,
+      });
+    }
+
+    function rebuildAtPass(passId) {
+      disposeModelRoot(root);
+      root = null;
+      activePass = passId;
+      root = createThingModel(app, { parent, passId });
+      lockCam();
+      publishHooks();
+      updateStatusLine();
+      refreshStageHud(watchEnabled);
+      return root;
+    }
+
+    async function runProcessDemo() {
+      if (playing || !app) return;
+      playing = true;
+      if (btnPlay) btnPlay.disabled = true;
+      const order = (pipeline?.passOrder?.length ? pipeline.passOrder : DEFAULT_PASS_ORDER)
+        .filter((id) => id !== 'optimization-pass');
+      const upTo = resolveActivePass(pipeline, params.get('pass')) || order[order.length - 1];
+      try {
+        await playStageProcess({
+          passOrder: order, upToPass: upTo,
+          delayMs: Number(params.get('processDelay') || 1100),
+          rebuildFn: (passId) => { rebuildAtPass(passId); },
+          onStep: (passId) => { statusEl.textContent = `重建过程 · ${passId}`; },
+        });
+        updateStatusLine('process done');
+      } finally {
+        playing = false;
+        if (btnPlay && !reviewMode) btnPlay.disabled = false;
+      }
+    }
+
+    async function initApp() {
+      try {
+        if (!window.THING) throw new Error('THING runtime missing');
+        app = createThingApp({ containerId: 'thingjs-container' });
+        applyPreviewDefaults(app);
+        parent = resolveSceneParent(app);
+
+        pipeline = await fetchPipelineStatus();
+        activePass = resolveActivePass(pipeline, params.get('pass'));
+
+        root = createThingModel(app, activePass ? { parent, passId: activePass } : { parent });
+        if (!activePass) {
+          activePass = root?.userData?.sculptRuntime?.passId || 'blockout';
+        }
+        lockCam();
+        // 延迟再次锁定相机，确保渲染完成后视角正确
+        setTimeout(() => lockCam(), 100);
+        setTimeout(() => lockCam(), 300);
+        setTimeout(() => lockCam(), 600);
+        setTimeout(() => lockCam(), 1000);
+        publishHooks();
+        updateStatusLine(watchEnabled ? 'watching' : '');
+        refreshStageHud(watchEnabled);
+
+        if (btnGlb && !reviewMode) {
+          btnGlb.disabled = false;
+          btnGlb.addEventListener('click', async () => {
+            const prev = statusEl.textContent;
+            btnGlb.disabled = true;
+            statusEl.textContent = 'exporting GLB…';
+            try {
+              const info = await exportThingModelGlb(app, root, {
+                filename: `${caseName()}.glb`, onlyVisible: true,
+              });
+              const mb = (info.byteLength / (1024 * 1024)).toFixed(2);
+              statusEl.textContent = `exported · ${mb} MB`;
+              setTimeout(() => { statusEl.textContent = prev; }, 3500);
+            } catch (err) {
+              console.error(err);
+              statusEl.textContent = 'export failed · ' + (err?.message || err);
+            } finally { btnGlb.disabled = false; }
+          });
+        }
+
+        if (btnPlay && !reviewMode) {
+          btnPlay.disabled = false;
+          btnPlay.addEventListener('click', () => { runProcessDemo(); });
+        }
+
+        if (wantProcess && !reviewMode) {
+          setTimeout(() => { runProcessDemo(); }, 400);
+        }
+
+        if (watchEnabled) {
+          startStageWatch({
+            intervalMs: Number(params.get('watchMs') || 1500),
+            onChange: (status, prev) => {
+              pipeline = status;
+              const follow =
+                params.get('follow') === '1' ||
+                (params.get('from') === 'editor' && params.get('follow') !== '0') ||
+                (params.get('follow') !== '0' && !params.get('pass'));
+              const agentPassRaw = status.previewPass || status.currentPass;
+              const agentPass =
+                agentPassRaw && agentPassRaw !== 'complete' && agentPassRaw !== 'local-patch'
+                  ? agentPassRaw
+                  : agentPassRaw === 'local-patch'
+                    ? 'structural-pass'
+                    : null;
+              const nextPass = follow && agentPass
+                ? agentPass
+                : resolveActivePass(status, params.get('pass'));
+              refreshStageHud(true);
+              const urlPass = params.get('pass');
+              const passMismatch = !!(nextPass && urlPass && nextPass !== urlPass);
+              if (!prev) {
+                if (follow && passMismatch) {
+                  const url = new URL(location.href);
+                  url.searchParams.set('pass', nextPass);
+                  url.searchParams.set('v', String(status.version ?? Date.now()));
+                  statusEl.textContent = '阶段同步 · ' + (nextPass || '');
+                  location.replace(url.toString());
+                }
+                return;
+              }
+              const url = new URL(location.href);
+              url.searchParams.set('v', String(status.version ?? Date.now()));
+              if (nextPass) {
+                url.searchParams.set('pass', nextPass);
+              }
+              statusEl.textContent = `阶段更新 · 刷新中…`;
+              location.replace(url.toString());
+            },
+          });
+        }
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = String(err && err.message ? err.message : err);
+        window.__REVIEW_ERROR = String(err && err.message ? err.message : err);
+      }
+    }
+
+    // Wait for DOM to be fully ready
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => initApp());
+    } else {
+      initApp();
+    }
+  </script>
+</body>
+</html>

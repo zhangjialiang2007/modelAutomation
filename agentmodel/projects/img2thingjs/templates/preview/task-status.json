@@ -1,0 +1,8 @@
+{
+  "schema": "img2thingjs.task-status.v1",
+  "caseName": "",
+  "updatedAt": null,
+  "current": null,
+  "timeline": [],
+  "note": "Updated by scripts/write_task_status.py; preview polls this for left-side task timeline."
+}

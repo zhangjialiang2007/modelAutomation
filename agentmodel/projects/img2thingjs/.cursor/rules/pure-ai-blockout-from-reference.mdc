@@ -1,0 +1,25 @@
+---
+description: 纯 AI 体块必须对照参考图剪影，禁止通用竖盒交差
+alwaysApply: true
+---
+
+# 纯 AI · 体块须对参考图（硬）
+
+## 验收标准（全部过关才能写 handoff / skipToPass→structural）
+
+1. **分体对齐参考**：对照 `reference.png`，图上可见的主楼、翼楼、入口凹、基座、屋顶退台等 **有则建**。
+2. **比例优先（对照 cmp）**：整体高宽比贴近参考；双翼瘦高或扁宽以图为准；底盘贴合翼外皮；入口真凹进。
+3. **左右对称（硬）**：参考图近似对称时，左右翼 **必须共用同一 `wingH`/`wingW` 常量**；禁止左边 `.98*H`、右边 `.76*H`。门禁 `blockoutWingAsymmetric` 会卡住。
+4. **非弱体块**：禁止仅 ≤4 个无关 `Box`。
+5. **capture 剪影评分**：`blockout-likeness.json` 的 `ok=true`（只验剪影，不验材质 fidelity）。
+6. **写 handoff 前硬拦截**：未过关拒写。
+
+## 更优做法（推荐）
+
+1. 先看参考口述/列出：`wingH` 共用、`mainH`、`podiumW≈翼外皮`、是否对称。  
+2. 再写 factory：所有成对体量从同一常量派生。  
+3. capture cmp → 过门禁 → 再 structural。
+
+## 口令
+
+**体块 = 对参考定比例 + 对称常量；不像/不对称不许 handoff。**

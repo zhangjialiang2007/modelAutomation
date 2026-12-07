@@ -1,0 +1,13 @@
+---
+description: UI 关闭自动连跑或局部红框修改时，禁止整案 structural 配方重做；只真 inset。
+globs: workspace/**/src/createThingModel.js,**/structural-parts.json,.cursor/skills/img2thingjs/**
+alwaysApply: true
+---
+
+# 自动连跑关 / 局部修改（硬）
+
+见仓库根 `.cursor/rules/img2thingjs-local-patch.mdc`。
+
+**关连跑 = 局改；局改 = 真 inset（可改点名 podium D/position）/删指定行，不重拆、不贴假凹进。**
+
+禁止 `mass-*-recess` 深色贴面盒冒充内凹；禁止 continue 整段；禁止无明示 derive。

@@ -1,0 +1,50 @@
+:root {
+  --bg: #f3efe6;
+  --bg-accent: #e4ddd0;
+  --ink: #1a1f1c;
+  --muted: #5c665f;
+  --line: #c9c0b0;
+  --panel: rgba(255, 252, 245, 0.82);
+  --accent: #0f6b5c;
+  --accent-soft: #d7efe9;
+  --warn: #8a4b12;
+  --danger: #8f2d2d;
+  --user: #1f2a44;
+  --shadow: 0 18px 50px rgba(26, 31, 28, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-sans), "Segoe UI", sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #d9efe8 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, #f0e2c8 0%, transparent 50%),
+    linear-gradient(180deg, #f7f3eb 0%, var(--bg) 40%, #ebe4d7 100%);
+}
+
+/* 项目管理页需要纵向滚动；工作区仍由 ChatApp 自己管 */
+body:has(.proj-shell),
+body:has(.cap-page) {
+  overflow: auto;
+}
+
+button,
+textarea,
+input {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+}

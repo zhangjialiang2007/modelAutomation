@@ -1,0 +1,22 @@
+---
+description: material-pass：对照参考 case 自绘贴图；禁止 gen_facade_maps 程序冲孔当终态。挂载硬边界不变。
+globs: workspace/**/src/createThingModel.js,**/assets/facade_*.png,**/paint_facade_free.py,skills/img2thingjs/**,.cursor/skills/img2thingjs/**
+alwaysApply: true
+---
+
+# material-pass（自绘贴近参考 · 禁止程序化终态）
+
+## 必须
+
+1. 对照 `reference.png` / `references/*` **分面自绘**（竖肋/横带/冲孔/实墙窄窗等按参考来）。
+2. 写并运行 `workspace/<case>/paint_facade_free.py`（可用 `gen_facade_maps.Canvas`）→ `assets/facade_*.png`。
+3. factory 挂 `./assets/…` 到 `facade-*` + `setStyle('image')`。
+
+## 禁止（终态）
+
+4. **禁止**只跑 `derive_img2thingjs_facade_params` → `gen_img2thingjs_facade_maps` 交差（均匀冲孔 = 不合格终态）。
+5. **禁止** `data:` / `toDataURL` 直挂、`reference.png` 直链、贴 `mass-*`。
+
+## 口令
+
+**贴图 = 参考特征 → case 脚本 Canvas 自绘 → assets → 挂 facade-*；gen_facade_maps 不是完工。**

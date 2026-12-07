@@ -1,0 +1,10 @@
+{
+  "path": "workspace\\editor-mass-20260908\\src\\createThingModel.js",
+  "passed": true,
+  "errorCount": 0,
+  "warningCount": 0,
+  "findings": [],
+  "defectTags": [],
+  "rule": "geometry-hygiene",
+  "lesson": "grimoire/feedback/geometry_hygiene.md"
+}

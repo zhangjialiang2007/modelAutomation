@@ -1,0 +1,13 @@
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+workspace/**/renders/*.png
+!workspace/**/renders/.gitkeep
+*.log
+.env
+editor/local.env
+editor/.env
+.idea/
+.vscode/

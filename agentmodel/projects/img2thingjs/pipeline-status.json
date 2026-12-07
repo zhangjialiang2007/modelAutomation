@@ -1,0 +1,26 @@
+{
+  "version": 6,
+  "factoryRevision": 1787023071,
+  "updatedAt": "2026-09-08T14:51:43",
+  "passOrder": [
+    "blockout",
+    "structural-pass",
+    "form-refinement",
+    "material-pass",
+    "surface-pass",
+    "lighting-pass",
+    "interaction-pass",
+    "optimization-pass"
+  ],
+  "currentPass": "material-pass",
+  "completedPasses": [
+    "blockout",
+    "structural-pass",
+    "form-refinement",
+    "material-pass"
+  ],
+  "lastCompletedPass": "material-pass",
+  "previewPass": "material-pass",
+  "cameraLocked": true,
+  "note": "Preview polls this file and auto-refreshes when version/pass changes."
+}

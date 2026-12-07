@@ -1,0 +1,201 @@
+---
+description: Enforce img2thingjs likeness workflow — case isolation, camera-first, massing red-box over scripts, material freeze, texture-vs-geometry, GLB preview defaults. Target ~95% is a goal; cmp red-box decides acceptance.
+globs: workspace/**/src/createThingModel.js,**/object-sculpt-spec.json,.cursor/skills/img2thingjs/**,templates/preview/**
+alwaysApply: false
+---
+
+# Likeness (img2thingjs)
+
+Canonical execution: `.cursor/skills/img2thingjs/SKILL.md` (unified). Deprecated pointer: `HANDBOOK.md`.
+
+When rebuilding from a reference with the img2thingjs skill:
+
+- **每一次重建 / 每次调用都是独立的。** Do **not** list/grep/read prior `intake/*` or `workspace/*` to resume unless the user explicitly names a case to continue. Do **not** open, copy, or “align to” other
+  `workspace/*` cases (factories, cameras, W/D/H, assets) even when the reference looks
+  identical. Sole visual authority = **this** case’s `reference.png`. Templates + forge
+  scripts + `grimoire/feedback` process lessons are OK; sibling case geometry is not.
+- **一定要先对齐相机，再去推敲体块结构。** Camera family (side / elev / azim / ortho) is
+  Priority −1 — lock it with **camera-prop** placeholder volumes + comparison sheet **before** any serious
+  massing W/D/H or L-joint edits. Placeholders ≠ final massing — chat must say so while HUD shows EXT 冻结.
+  **Forbidden:** edit `EXT` / proportions / detail masses while
+  cmp or user says 视角不对 (skill § **Camera lock before massing**). **Enforced (v0.2.49):**
+  `reviews/camera-lock.json` + `check_ext_frozen.py` + ledger massing-knob reject; preview HUD
+  **EXT 冻结** while locked. Wrong viewpoint makes structure look scrambled. See
+  `grimoire/feedback/camera_match.md` and skill **Camera Match**.
+- **默认正交视角（hard — v0.2.59）：** Step A / 体块 **一律** `projection: 'Orthographic'` +
+  `cam.setProjectionType('Orthographic')`（PascalCase；小写无效仍透视）。`flyTo` 后再锁一次。
+  **禁止**默认透视 / ThingJS orbit 透视。见 skill § **Default blockout camera** / § **Projection + pose**。
+- **先场地底板后建筑（hard — v0.2.61）：** 角度（elev/azim/side）OK 后，**先**只建 `site-pad`，
+  **底图 ON** 下与参考场地 **完全重叠**（四边重合，不是「大小差不多」）。错位且边斜率已接近 →
+  **先拧 `REF_CAM.target`**，再 `padW/D` / `padCx/Cz`；**禁止**未重叠就建 `mass-*`，禁止只拧
+  `padW` 或误改 elev 冒充对齐。`MASS_BUILD='pad'` → 重叠 OK → main → annex。
+  **每次改前**用 `write_task_status.py --message-kind diagnosis` 写入预览可滚动「代理消息」。
+  口诀：先角度，后底板重叠；错位先 target，大小再 padW。见 skill § **Site pad first**。
+- **相机对齐后封冻（hard — v0.2.53 / v0.2.61）：** 默认 blockout 写死 **正交** + elev 32° / azim 45°；`side` 地标定一次。
+  用户或 cmp「视角 OK」后 **`CAMERA_LOCKED`** — 比例/位置/造型/材质轮 **禁止** 再改 `elevDeg`/`azimDeg`/`side`/`projection`。
+  **`target` / `orthoDistance` 仍可调**（裁切 + 底板↔底图注册）。
+  `check_camera_family` FAIL / ambiguous / side mismatch **不得** flip side — 地标 + 用户 OK → `OVERRIDE`。
+  仅用户明确说「视角不对」才可 `CAMERA_OVERRIDE` 重启角度。见 skill § **Camera freeze after lock**。
+- **对着底图一块一块建（hard — v0.2.61 / 底图默认 v0.2.69）：** **底图默认关闭**；需要对边时开工具栏「底图」/`?underlay=1`。
+  顺序：**site-pad（完全重叠）→ 主楼 → 附属**。相机对齐中若开底图，建筑 EXT 仍冻结（占位≠成品）；
+  pad 阶段允许 `target` + pad 尺寸/锚点。
+  见 skill § **Sequential underlay massing**、`grimoire/feedback/sequential_underlay_massing.md`。
+- **参考底图叠层（hard — v0.2.69）：** `templates/preview/preview.html` **必须**带全幅 `#ref-underlay`
+  （**默认 OFF**；`?clean` 关；工具栏「底图」切换；`?underlay=1` 强制开）。
+  角标「原图参考」≠ 底图。相机未解锁禁止用底图拧 `EXT`。底图不替代比例合同 / 脚本 / cmp 存档。
+  旧 case 需从模板重拷 `preview.html`。见 skill § **Reference underlay**。
+- **多视角参考图（hard — v0.2.70）：** 可一次传多张不同角度。**主图** `reference.png` 锁相机/截图/比例门禁；
+  **辅图** `references/*` + `references/manifest.json` 补背面/端面/细节。禁止辅图互拧 `REF_CAM` 或覆盖主图 EXT 合同。
+  Init: `--reference` + 可重复 `--extra-reference path@viewpoint`。见 skill § **Multi-reference views**。
+- **预览初始视角必须重锁相机：** `preview.html` 每次加载 rAF + 200/800ms 再调 `lockCam()` —
+  不能只调一次（`flyTo` 异步会把视角打回默认仰视）。见 skill § Lock for deterministic capture。
+- **相机族硬门禁：** After each Step A capture run
+  `python forge/stage4_review/check_camera_family.py --reference <ref> --render <blockout>`.
+  Priority: **front topology (convex vs concave) → visible end wall → user OK →
+  luminance as cross-check**. For U/offset plans: if the sheet looks into a courtyard
+  while the ref shows a projecting bay (or vice versa), fix bay depths first — a `side`
+  flip alone will not fix inverted topology. Use `worldToScreen` tip order to confirm
+  `side`. Size `orthoDistance >= siteHalfExtent / tan(fov/2)` or the building crops.
+  No detail masses / scoring while viewpoint is wrong.
+- **比例合同硬门禁：** After camera PASS and each massing refine capture run
+  `python forge/stage4_review/check_proportion_contract.py --reference <ref> --render <blockout>
+  --factory <createThingModel.js> --spec <object-sculpt-spec.json>`.
+  Enforces screen `frontHW`/`endDH` vs reference, world slab `mainW/mainD` (thin slab ≠
+  near-square), `annexVsMain` + `pavD≤mainD`, and a **kind-specific** joint gate
+  (`annexVsMain.jointKind`: `front-podium` uses `pavFrontProud/pavD≥~0.55`; `side-l`
+  **fails** that high ratio as a front-stack; missing kind is a soft note, never a
+  default 0.55).
+  FAIL ⇒ edit **one** axis family only; do not claim body proportions OK or unlock later
+  passes. Persist `referenceCamera.proportionContract` (`frontHW`, `endDH`, `planKind`/
+  `planAspect`, `annexVsMain`).
+  **Contract authority (hard):** write `proportionContract` / `annexVsMain` from **this**
+  `reference.png` only (one-line measure `note` required). **Forbidden:** set contract
+  `H/W/D` = current `pav*/main*` so the gate self-PASSes (circular). Order: measure ref →
+  write contract → derive EXT → gate checks factory vs contract. Script PASS on annex ratios
+  does **not** prove the pavilion matches the sheet — human red-box still required.
+  **Gate trust:** luminance vs landmarks conflict, or `rightCropped`/`topClipped`/`endDH≈0`
+  → treat script as **untrusted** (OVERRIDE / hand-measure). Clear sheet mismatch with clean
+  measure → trusted FAIL; fix one axis. Script PASS but red-box wrong → 比例未过.
+  **Unlock Step B only after human cmp red-box OK; script PASS alone never unlocks.**
+  Step B / `MASSING_PHASE='detail'` 解锁（缺一不可）：
+  (1) 相机 OK 或 OVERRIDE；(2) 已跑比例脚本或记录不可信原因；(3) 红框口令 = 是；
+  (4) 主楼+附属合成剪影对。缺任一 → 留在 Step A。
+- **体块拆两步：** Step A = pad + N primary masses (N from **clay silhouette test**, usually 1–3) → **block-count gate** → verify camera (sheet + gate) → **primary W×D×H 红框过** → Step B. See skill **Two-Step Blockout** / **Clay silhouette test**.
+- **做体块时忽略材质：** Do **not** split primary volumes by paint / cream-vs-charcoal /
+  window language / louver recess / end-window band. Count **clay silhouette** solids only
+  (e.g. one tall mass + glass pavilion = **2**). Write spec `primaryMassing` before factory.
+  **Forbidden:** `mass-wing` for facade bands on same footprint (lesson: `grey-louver-stepa-20260827`).
+  See `grimoire/feedback/primary_mass_count.md` and skill § **Facade band ≠ second solid**.
+- **块数优先于比例：** cmp / user building block count must match `primaryMassing.count`
+  **before** W/D/H refine. Wrong count → merge/delete `mass-*`; do not tune proportions.
+- **相机对齐后先核对长轴/朝向，再抠尺寸。** Primary volumes’ long facades must face the same
+  world axes as the reference (parallel slabs vs true plan-L). Attaching a wing to the tower
+  **+X side** when the ref has the tower **behind** the wing reads as a 90° wrong block
+  (building2 lesson). See skill **Orientation / axis match**.
+- **基础体块的比例问题要放在第一位，不能错（相机与朝向对齐之后）。** Primary volume W×D×H
+  (and relative sizes vs wing / podium / annex) must match the reference **before** facade,
+  materials, or roof gardens. **Measured loop (hard):** after camera PASS, write
+  `proportionContract` with **frontHW** and **endDH** from this `reference.png`, set extents
+  from those numbers (**W/H first, then D separately**), recapture, and re-measure — do **not**
+  guess `EXT` or thrash fat↔skinny. User “宽度对了深度不对” → edit **only** `mainD`.
+  **Especially end-face D:H** — thin slab ≠ near-square box. Never reuse an old contract without
+  re-measuring this `reference.png`. See `grimoire/feedback/massing_first.md`.
+  **附属体全局相对比（hard — charcoal-louver-cream + grey-tower-glass-pavilion-rebuild）：**
+  禁止只拧 annex 自己的 W:D。先写接缝模型（前突矮馆 vs 侧挂），再锁 `annexH/W/D ÷ main*`
+  （默认 `annexD ≤ mainD`），由主楼推导附属尺寸；屏幕偏左/偏宽 ≠ 世界 −X / 全是 `annexW`
+  （透视混进深）。**禁止**用近处馆的屏宽写 `W≈1`，再把 `pavW/mainW` 反写进合同（本案
+  `W: 1.08` 败诉）。角部矮馆且塔正面仍大块露出 → 先验 `W≈0.4–0.7`，**驳回** `W≥0.95`
+ （除非 note 证明通长裙楼）。写 `W` 前三问：平面是否只占塔正面一部分？是否在用近景屏宽？
+  note 能否复算（如「馆1格/塔正面2格→0.5」）？红框加问：馆约为塔正面的 ½ / ⅔ / ≈1？
+  改完必须回看 **主楼+附属合成剪影**。口诀：主楼比例 → 附属相对比 → 接缝 → **layoutContract 位置** → 微调；
+  合同量参考图，禁止合同跟 EXT。See skill **Mass placement** / **Annex / podium global ratios** /
+  `grimoire/feedback/mass_placement.md`, `grimoire/feedback/massing_first.md` § Annex `W` eyeball failure.
+- **体块位置（hard — Mass placement）：** 体块修正 = **比例 + 位置** 两轴。写
+  `referenceCamera.layoutContract`（`towerCx/Cz`、`pavFrontProud`、overlap、orientation）。
+  位置轮只改锚点/前突/咬接 — **禁止**用加大 `mainW` 修偏移。QC `--knob annex`。红框口令：
+  「塔还在翼左/后？翼够前？L 角咬接对？合成剪影一致？」。见 skill § **Mass placement**。
+  **材质不需要完全一致（例如色差），大体差不多就行** — do not burn budget on IBL/hue chase.
+- **材质阶段只做材质，不动造型（hard — Material Pass Freeze）：** Once
+  `previewPass` / working pass is `material-pass` (or later polish), edit **only**
+  `MAT` / `style.color` / facade **maps** on existing panels. **Forbidden:** `EXT`,
+  `mass-*` resize/move, joint/pavilion extents, Extrude path, detail-mass geometry
+  “to help the sheet.” If proportions are wrong mid-material → **leave material**,
+  bump `--preview-pass blockout`, fix one axis family, then re-enter material.
+  口诀：造型未锁，不上材质；材质轮次，EXT 冻结。See skill **Material Pass Freeze**.
+- **场景的背面没有效果时，需要根据正面效果自行补充，而不是空着。** Invent rear/opposite
+  elevations from front facade language; blank backs are a defect — see
+  `grimoire/feedback/unseen_elevations.md`.
+- **能用贴图表达的，就用贴图表达（尤其是外立面结构比较多的），避免节点数量过多。** Curtain
+  walls, louvers, dense window grids → face textures (1–3 panels/elevation), not hundreds of
+  Boxes. Target **dozens** of nodes for a typical building prop — see
+  `grimoire/feedback/texture_vs_geometry.md`.
+- **每个朝向只一层可视面（禁止共面重面）：** 主体 `mass-*` 只用颜色、**不要** `style.image`；
+  立面贴图只放在**一张** `facade-*` 薄板上。**薄板要尽可能贴合，不要太厚**（`PANEL_T` 跟场景尺度走，
+  小 GLB 场景约 `0.003–0.008`，禁止盲目抄模板 `0.08`）。禁止 mass 贴图 + facade 薄板叠层、禁止玻璃体 +
+  玻璃立面双贴。GLB 导出会暴露多层平行面 — 见 skill **Face Uniqueness** /
+  `grimoire/feedback/geometry_hygiene.md`。
+- **几何卫生（生成后必查）：** 禁止 Extrude 折面体再叠 yaw 旋转 `*-facet-*` 薄板 / 斜插
+  `facade-*-fl/fr` 玻璃扇；也禁止 `duplicate-faces` / `coplanar-facade-stack`。每次改
+  `createThingModel.js` 后跑
+  `python forge/stage4_review/check_geometry_hygiene.py <factory>`；FAIL
+  (`messy-volume-stack` / `duplicate-faces`) 不得宣称 likeness ≥0.95 — see
+  `grimoire/feedback/geometry_hygiene.md`.
+- **最终生成的预览页面都要有 GLB 导出功能。** Interactive `preview.html` must ship
+  **导出 GLB** + `src/exportGlb.js` (from `templates/preview/`). Missing export is a preview
+  contract defect — see `grimoire/feedback/glb_export.md`.
+- **模型在重建的时候，预览界面要有对应阶段的效果呈现；每个阶段自动刷新。** Stage HUD +
+  `pipeline-status.json` watch + `options.passId` gating — see `grimoire/feedback/staged_preview.md`.
+  **Human preview shows `previewPass` (not only `currentPass`).** After factory edits bump with
+  `--preview-pass <pass-to-show>`.
+- **每阶段结束必须规则自检 + 质检报告存档（hard）：** After every stage / refine capture, audit against
+  skill **Stage-End Rule Self-Check** (camera → ignore-materials/白模 → proportion →
+  full-pipeline / blockout-opt-in → hygiene) **and write**
+  `workspace/<case>/reviews/qc-<pass>-latest.md` via
+  `python forge/stage4_review/write_qc_report.py`. Chat pass/fail tables are not the archive.
+  Missing QC file = stage not complete. FAIL ⇒ fix before claiming the next pass done.
+  Do not encode cream/grey paint as separate primary masses in blockout.
+- **单调评分（hard — 每一版必须有分，且必须高于上一版）：** After every scored capture run
+  `write_qc_report.py … --commit-iteration --knob <axis>` (or `iteration_ledger.py commit`).
+  New score must be **strictly greater** than the last **accepted** score in that pass.
+  Equal/lower ⇒ REJECT, restore previous `createThingModel.js`, do **not** keep the
+  worse version (classic V9>V10). Script PASS does not authorize keeping a score drop.
+  Ledger: `workspace/<case>/reviews/iterations.json`. New pass = new baseline.
+  `--force-keep` is human override only.
+- **默认全流程，不跳过（default）：** Run blockout → structural → form → material → … in the
+  same rebuild. Bump `--preview-pass` to the current working pass. **Blockout-Only** only when
+  the user says「先只做体块 / 跳过其它阶段 / 只做白模」— see skill **Full Pipeline Mode** /
+  **Blockout-Only Mode (opt-in)**. Wrong W/D/H mid-pipeline ⇒ **drop back to blockout/form**
+  to fix extents (priority ≠ skip); do **not** edit `EXT` while labeled material-pass
+  (see **Material Pass Freeze**).
+- **Camera first, then massing:** placeholder volumes → lock camera → comparison proves family →
+  then proportion blockout → outline → details. Re-lock before every review screenshot
+  (landmarks → side; clay/iso → orthographic; `lockCam` before capture).
+- **Massing first (after camera):** proportion blockout → site → whole-building Extrude (parapet outline) → only then windows / ornament.
+  Wrong Extrude outline invalidates detail work — see `grimoire/feedback/massing_first.md`.
+  Default remains full pipeline after massing work; do not stop at clay forever.
+- Target fidelity / `aiVisionScore` **≈ 0.95** as a **goal**. Acceptance = cmp red-box +
+  named gaps. Do not invent 0.95 to unlock; do not claim done without a comparison sheet.
+- Prefer more refine loops (up to 12) over early stop at a weak blockout.
+- Always produce a comparison sheet after each refine; pad both images before feature crops.
+- Score ledger is **advisory**: restore factory when the sheet clearly regresses; a noisy
+  numeric drop with same-or-better sheet is a warning, not an automatic revert.
+- Architecture: fail the gate if proportions / portico / wing / roof / courtyard identity features still mismatch.
+- **Do not default to `Box`.** Non-rect plans → `ExtrudeShape`; curves → `Cylinder` / Extrude arc.
+  Box piles for polygonal villas fail the gate (see Primitive Selection in the handbook).
+  Exception: user-mandated pure white massing / 白模 may be Box-only by design.
+- **White massing lighting:** ambient ~0.42 + directional ~0.72, no cast shadows — see
+  `grimoire/feedback/white_massing_light.md`.
+- Hit max iterations still below 0.95 → ask the user; never silently ship as “95% complete”.
+- **外立面完成后询问楼层交互：** After exterior likeness is accepted, ask whether the user
+  wants drill floors, plus **floor count** and **rooms per floor** — do not invent counts or
+  replace the facade with open-top shells. See skill **Floor / room drill-down** and
+  `grimoire/feedback/drill_interaction.md`.
+
+Details: `grimoire/feedback/likeness_gate.md`, `grimoire/feedback/camera_match.md`,
+`grimoire/feedback/massing_first.md`, `grimoire/feedback/unseen_elevations.md`,
+`grimoire/feedback/texture_vs_geometry.md`, `grimoire/feedback/geometry_hygiene.md`,
+`grimoire/feedback/case_isolation.md`,
+`grimoire/feedback/glb_export.md`, `grimoire/feedback/staged_preview.md`,
+`grimoire/feedback/primitive_selection.md`, `grimoire/feedback/white_massing_light.md`,
+`grimoire/feedback/drill_interaction.md`,
+`.cursor/skills/img2thingjs/SKILL.md`.

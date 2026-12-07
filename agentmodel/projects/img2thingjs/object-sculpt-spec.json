@@ -1,0 +1,160 @@
+{
+  "targetName": "modern-campus-orange-cylinder",
+  "sourceImage": "reference.png",
+  "suitability": "pass",
+  "coordinateFrame": { "up": "Y", "front": "Z", "right": "X" },
+  "silhouette": {
+    "description": "Long linear rectangular campus building with 5 connected volumes",
+    "layout": "left-to-right: 2-story wing, central flat-roof body with orange cylinder, glass pavilions, taller rear tower with angled roof",
+    "planAspect": "elongated ~4.5:1 length-to-depth ratio"
+  },
+  "proceduralStrategy": [
+    "Box primitives for rectangular volumes",
+    "Cylinder for orange cylindrical structure",
+    "Vertical fins and window strips as facade texture maps",
+    "Landscaping as simple geometric approximations"
+  ],
+  "objectClass": {
+    "primaryType": "institutional-campus-building",
+    "primaryDomain": "object",
+    "formLanguage": ["modern", "linear", "flat-roof", "cylindrical-accent"],
+    "structureKind": ["rectangular-wings", "cylindrical-core", "stepped-tower"],
+    "materialFamilies": ["concrete-grey", "orange-cladding", "glass-curtain", "flat-roof", "landscaping"]
+  },
+  "complexity": {
+    "tier": "complex",
+    "scores": {
+      "silhouetteComplexity": 7,
+      "componentCount": 8,
+      "hierarchyDepth": 3,
+      "repetitionDensity": 6,
+      "materialLayerCount": 5,
+      "localDetailDensity": 5,
+      "occlusionRisk": 3,
+      "actionReadinessNeed": 0
+    }
+  },
+  "referenceCamera": {
+    "solved": {
+      "side": 1,
+      "projection": "orthographic",
+      "elevDeg": 35,
+      "azimDeg": 35,
+      "orthoDistance": 55,
+      "fov": 24
+    },
+    "notes": "Isometric clay rendering -> orthographic. Front-right view. Landmarks: orange cylinder center-left, tall tower far right-rear.",
+    "proportionContract": {
+      "frontHW": 0.35,
+      "endDH": 0.45,
+      "planKind": "linear-elongated",
+      "planAspect": 4.5,
+      "annexVsMain": {
+        "H": 0.5,
+        "W": 0.25,
+        "D": 0.8,
+        "jointKind": "side-l",
+        "joint": "pavilions attached to right side of central body",
+        "note": "Central body is main mass. Left wing same height, narrower. Glass pavilions lower (1-story). Rear tower tallest. Plan elongated ~4.5:1."
+      }
+    }
+  },
+  "componentTree": [
+    {
+      "id": "site-pad",
+      "name": "site-pad",
+      "primitive": "box",
+      "description": "Rectangular grey concrete site pad with thin perimeter curb",
+      "extents": { "w": 70, "h": 0.3, "d": 20 }
+    },
+    {
+      "id": "left-wing",
+      "name": "left-wing",
+      "primitive": "box",
+      "description": "2-story rectangular wing, leftmost. Grey facade with vertical fins on front, glass entrance at ground level.",
+      "extents": { "w": 12, "h": 7, "d": 10 }
+    },
+    {
+      "id": "central-body",
+      "name": "central-body",
+      "primitive": "box",
+      "description": "Large central flat-roof section. Main mass connecting left wing to right pavilions.",
+      "extents": { "w": 25, "h": 8, "d": 14 }
+    },
+    {
+      "id": "orange-cylinder",
+      "name": "orange-cylinder",
+      "primitive": "cylinder",
+      "description": "Prominent orange cylindrical structure on central roof. ~1-story tall with domed lattice roof on top. Identity anchor.",
+      "extents": { "radius": 4, "h": 3.5 }
+    },
+    {
+      "id": "glass-pavilions",
+      "name": "glass-pavilions",
+      "primitive": "box",
+      "description": "Group of 1-story glass pavilion sections between central body and rear tower.",
+      "extents": { "w": 14, "h": 4.5, "d": 10 }
+    },
+    {
+      "id": "rear-tower",
+      "name": "rear-tower",
+      "primitive": "box",
+      "description": "Tallest section at far right-rear. 3-story with angled/stepped roof (sawtooth profile).",
+      "extents": { "w": 10, "h": 11, "d": 12 }
+    },
+    {
+      "id": "solar-panels",
+      "name": "solar-panels",
+      "primitive": "box",
+      "description": "Solar panel arrays on roof sections between central body and glass pavilions.",
+      "extents": { "w": 10, "h": 0.15, "d": 6 }
+    },
+    {
+      "id": "landscaping",
+      "name": "landscaping",
+      "primitive": "box",
+      "description": "Green strip along front edge of site with small trees at regular intervals.",
+      "extents": { "w": 60, "h": 0.1, "d": 3 }
+    }
+  ],
+  "materials": [
+    { "id": "mat-grey-concrete", "name": "grey-concrete", "color": "#8A8F96", "roughness": 0.85, "metalness": 0.0, "appliesTo": ["left-wing", "central-body", "glass-pavilions", "rear-tower"] },
+    { "id": "mat-orange-cladding", "name": "orange-cladding", "color": "#D4723A", "roughness": 0.6, "metalness": 0.1, "appliesTo": ["orange-cylinder"] },
+    { "id": "mat-glass", "name": "glass", "color": "#5A7A8A", "roughness": 0.2, "metalness": 0.3, "appliesTo": ["left-wing", "glass-pavilions"] },
+    { "id": "mat-roof-surface", "name": "roof-surface", "color": "#6B7580", "roughness": 0.9, "metalness": 0.0, "appliesTo": ["central-body", "left-wing", "glass-pavilions"] },
+    { "id": "mat-dark-lattice", "name": "dark-lattice", "color": "#2A2D32", "roughness": 0.7, "metalness": 0.2, "appliesTo": ["orange-cylinder"] },
+    { "id": "mat-site-concrete", "name": "site-concrete", "color": "#B0B5BA", "roughness": 0.9, "metalness": 0.0, "appliesTo": ["site-pad"] },
+    { "id": "mat-green-landscape", "name": "green-landscape", "color": "#4A7A4A", "roughness": 0.9, "metalness": 0.0, "appliesTo": ["landscaping"] },
+    { "id": "mat-solar-panel", "name": "solar-panel", "color": "#1A2A4A", "roughness": 0.3, "metalness": 0.5, "appliesTo": ["solar-panels"] }
+  ],
+  "repetitionSystems": [
+    { "id": "vertical-fins", "description": "Vertical fin/pilaster pattern on left wing front facade", "count": "~16", "spacing": "uniform", "appliesTo": ["left-wing"] },
+    { "id": "window-strips", "description": "Vertical window/bay strips on central body and pavilion facades", "count": "~10", "spacing": "uniform", "appliesTo": ["central-body", "glass-pavilions", "rear-tower"] },
+    { "id": "tree-row", "description": "Small trees planted at regular intervals along front walkway", "count": "~14", "spacing": "uniform", "appliesTo": ["landscaping"] }
+  ],
+  "sculptPasses": [
+    { "id": "blockout", "description": "Clay blockout: site pad + 5 primary volumes + orange cylinder" },
+    { "id": "structural-pass", "description": "Extrude outlines, roof features, solar panels, angled tower roof" },
+    { "id": "form-refinement", "description": "Vertical fins, window bays, cylinder dome lattice, landscaping detail" },
+    { "id": "material-pass", "description": "Apply grey concrete, orange cladding, glass, roof colors, solar panels" }
+  ],
+  "featureReviewTargets": [
+    { "id": "orange-cylinder", "name": "Orange cylindrical structure with domed roof", "tier": "critical", "required": true },
+    { "id": "linear-layout", "name": "Elongated linear building layout", "tier": "critical", "required": true },
+    { "id": "vertical-fins", "name": "Vertical fin pattern on left wing", "tier": "important", "required": true },
+    { "id": "angled-tower-roof", "name": "Angled/sawtooth roof on rear tower", "tier": "important", "required": true },
+    { "id": "solar-panels", "name": "Solar panel arrays on roof", "tier": "detail", "required": false },
+    { "id": "landscaping", "name": "Front landscaping with tree row", "tier": "detail", "required": false }
+  ],
+  "selfCorrectLoop": {
+    "visualAcceptance": {
+      "form": 0.95,
+      "material": 0.90,
+      "threshold": 0.95,
+      "featureReviewPolicy": { "policy": "all-critical-must-pass" }
+    },
+    "maxIterations": 12,
+    "minDelta": 0.02,
+    "screenshotPolicy": { "when": "every-iteration" }
+  }
+}

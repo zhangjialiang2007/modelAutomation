@@ -1,0 +1,1947 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blender preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b0d10; overflow: hidden; font-family: "Segoe UI", "PingFang SC", sans-serif; }
+    #c { position: fixed; inset: 0; display: none; z-index: 1; }
+    #still-wrap {
+      position: fixed; inset: 0; z-index: 1;
+      display: flex; align-items: center; justify-content: center;
+      background: #0b0d10;
+    }
+    #still-wrap img {
+      width: 100%; height: 100%; object-fit: contain; object-position: center;
+      background: #0b0d10;
+    }
+    #still-empty {
+      color: #889; font-size: 14px; text-align: center; padding: 24px;
+    }
+    /* Left status — keep narrow so it never fights the right toolbar */
+    .hud {
+      position: fixed; left: 10px; top: 10px; z-index: 20;
+      padding: 8px 10px; background: rgba(0,0,0,.55); color: #e8eef0;
+      font: 11px/1.4 "Segoe UI", "PingFang SC", sans-serif;
+      max-width: min(280px, 34vw);
+      pointer-events: none; border-radius: 8px;
+      backdrop-filter: blur(6px);
+    }
+    .hud #paths { font-size: 10px; opacity: .8; word-break: break-all; }
+    /* Right control stack */
+    .toolbar {
+      position: fixed; right: 10px; top: 10px; z-index: 21;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+      max-width: min(420px, calc(100vw - 310px));
+      pointer-events: none;
+    }
+    .toolbar > * { pointer-events: auto; }
+    .toolbar-row {
+      display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
+      gap: 5px;
+      padding: 5px 6px;
+      background: rgba(12, 16, 18, 0.72);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 10px;
+      backdrop-filter: blur(8px);
+    }
+    /* Hide tools row when no visible controls (preview mode) */
+    #toolbar-tools:not(:has(.visible)) {
+      display: none;
+    }
+    .toolbar button {
+      border: 1px solid #3d4f42;
+      background: rgba(28, 38, 32, 0.95);
+      color: #d7ebe0;
+      border-radius: 6px;
+      padding: 5px 9px;
+      cursor: pointer;
+      font: 11px/1.2 "Segoe UI", "PingFang SC", sans-serif;
+      white-space: nowrap;
+      height: 28px;
+      box-sizing: border-box;
+    }
+    .toolbar button.active { background: #2a4a32; border-color: #5a8; color: #eff; }
+    .toolbar button:disabled { opacity: 0.42; cursor: not-allowed; }
+    .toolbar .btn-mode { min-width: 64px; }
+    .explode-ctrl {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border: 1px solid #44553a;
+      background: rgba(26, 32, 24, 0.95);
+      border-radius: 6px;
+      color: #d8e8d0;
+      font-size: 11px;
+      height: 28px;
+      box-sizing: border-box;
+    }
+    .explode-ctrl.visible { display: inline-flex; }
+    .explode-ctrl.is-disabled { opacity: 0.45; pointer-events: none; }
+    .explode-ctrl label { white-space: nowrap; user-select: none; }
+    .explode-ctrl input[type="range"] {
+      width: 84px;
+      accent-color: #9c8;
+      cursor: pointer;
+    }
+    .explode-ctrl .explode-val {
+      min-width: 2.2em;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.9;
+      font-size: 10px;
+    }
+    .anim-ctrl {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 6px;
+      border: 1px solid #3a4a5a;
+      background: rgba(24, 30, 38, 0.95);
+      border-radius: 6px;
+      color: #d8e4f0;
+      font-size: 11px;
+      height: 28px;
+      box-sizing: border-box;
+    }
+    .anim-ctrl.visible { display: inline-flex; }
+    .anim-ctrl.is-disabled { opacity: 0.45; pointer-events: none; }
+    .anim-ctrl select {
+      max-width: 96px;
+      border: 1px solid #456;
+      background: #1a222a;
+      color: #eef;
+      border-radius: 5px;
+      padding: 2px 4px;
+      font: 11px/1.2 inherit;
+      height: 22px;
+    }
+    .anim-ctrl button {
+      border: 1px solid #4a6a8a;
+      background: rgba(36, 52, 68, 0.95);
+      color: #def;
+      border-radius: 5px;
+      padding: 3px 8px;
+      cursor: pointer;
+      font: 11px/1.2 inherit;
+      white-space: nowrap;
+      height: 22px;
+    }
+    .anim-ctrl button.playing {
+      background: #2a4a62;
+      border-color: #7af;
+    }
+    body.opc .explode-ctrl {
+      padding: 2px 6px;
+      font-size: 10px;
+    }
+    body.opc .explode-ctrl input[type="range"] { width: 72px; }
+    body.opc .anim-ctrl {
+      padding: 2px 6px;
+      font-size: 10px;
+    }
+    body.opc .anim-ctrl select { max-width: 80px; }
+    .scale-ctrl {
+      display: none;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px 6px;
+      padding: 5px 8px;
+      border: 1px solid #5a4a3a;
+      background: rgba(36, 28, 22, 0.95);
+      border-radius: 8px;
+      color: #eed8c8;
+      font-size: 11px;
+      max-width: 100%;
+    }
+    .scale-ctrl.visible { display: inline-flex; }
+    .scale-ctrl.is-disabled { opacity: 0.45; pointer-events: none; }
+    .scale-ctrl label { white-space: nowrap; user-select: none; opacity: 0.9; }
+    .scale-ctrl input[type="number"] {
+      width: 56px;
+      border: 1px solid #654;
+      background: #1e1814;
+      color: #ffe;
+      border-radius: 5px;
+      padding: 3px 5px;
+      font: 11px/1.2 Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      height: 24px;
+      box-sizing: border-box;
+    }
+    .scale-ctrl input.scale-factor { width: 50px; }
+    .scale-ctrl button {
+      border: 1px solid #8a6a4a;
+      background: rgba(68, 48, 32, 0.95);
+      color: #fed;
+      border-radius: 5px;
+      padding: 3px 8px;
+      cursor: pointer;
+      font: 11px/1.2 inherit;
+      white-space: nowrap;
+      height: 24px;
+    }
+    .scale-ctrl .scale-hint {
+      opacity: 0.72;
+      font-size: 10px;
+      white-space: nowrap;
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body.opc .scale-ctrl {
+      padding: 4px 6px;
+      font-size: 10px;
+    }
+    body.opc .scale-ctrl input[type="number"] { width: 48px; }
+    /* CAD-like measure labels (screen-fixed, small) */
+    .measure-label {
+      font: 600 11px/1.15 Consolas, "Segoe UI", "PingFang SC", monospace;
+      color: #1e2a36;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid rgba(40, 60, 80, 0.35);
+      border-radius: 3px;
+      padding: 1px 5px;
+      white-space: nowrap;
+      pointer-events: none;
+      user-select: none;
+      box-shadow: 0 1px 2px rgba(0,0,0,.12);
+      transform: translate(-50%, -50%);
+    }
+    .measure-label.axis-x { color: #a03333; border-color: rgba(160,50,50,.4); }
+    .measure-label.axis-y { color: #2a7a3a; border-color: rgba(40,120,60,.4); }
+    .measure-label.axis-z { color: #2a5aaa; border-color: rgba(40,90,170,.4); }
+    .measure-label.center {
+      color: #8a5a00;
+      border-color: rgba(160,110,20,.4);
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .measure-tick-label {
+      font: 9px/1 Consolas, "Segoe UI", monospace;
+      color: #445566;
+      background: rgba(255,255,255,.72);
+      border-radius: 2px;
+      padding: 0 2px;
+      white-space: nowrap;
+      pointer-events: none;
+      user-select: none;
+      transform: translate(-50%, -50%);
+      opacity: 0.9;
+    }
+    .ref {
+      position: fixed; right: 12px; bottom: 12px; z-index: 20;
+      width: 200px; background: rgba(0,0,0,.58); border-radius: 10px; padding: 8px;
+      color: #ddd; font-size: 11px;
+      backdrop-filter: blur(6px);
+    }
+    .ref img#ref { display: block; width: 100%; border-radius: 6px; }
+    .ref-strip { display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .ref-strip.visible { display: flex; }
+    .ref-strip button {
+      border: 1px solid #445; background: #1a1f22; padding: 0; border-radius: 4px; cursor: pointer;
+    }
+    .ref-strip button.active { border-color: #7af; box-shadow: 0 0 0 1px rgba(120,190,255,.35); }
+    .ref-strip img { width: 40px; height: 40px; object-fit: cover; display: block; border-radius: 3px; }
+    .ref-vp { opacity: .8; margin-top: 4px; font-size: 10px; }
+    /* OPC：工具条改悬浮底栏，仍叠在画面上 */
+    body.opc .hud {
+      max-width: 240px;
+      padding: 8px 10px;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+    body.opc #paths { display: none !important; }
+    body.opc .toolbar {
+      left: 50%;
+      right: auto;
+      top: auto;
+      bottom: 12px;
+      transform: translateX(-50%);
+      align-items: center;
+      max-width: min(920px, calc(100vw - 24px));
+    }
+    body.opc .toolbar-row {
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.62);
+    }
+    body.opc .toolbar button {
+      padding: 5px 9px;
+      font-size: 11px;
+    }
+    body.opc .ref {
+      width: 132px;
+      right: 12px;
+      bottom: 66px;
+      padding: 6px;
+    }
+    body.opc .ref > div:first-child { display: none; }
+    .ref img#ref {
+      cursor: zoom-in;
+    }
+    .ref-strip button img {
+      cursor: zoom-in;
+    }
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(0, 0, 0, 0.78);
+      backdrop-filter: blur(4px);
+      cursor: zoom-out;
+    }
+    .lightbox.open {
+      display: flex;
+    }
+    .lightbox img {
+      max-width: min(92vw, 1200px);
+      max-height: 88vh;
+      object-fit: contain;
+      border-radius: 10px;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+      background: #111;
+      cursor: default;
+    }
+    .lightbox-close {
+      position: absolute;
+      top: 14px;
+      right: 16px;
+      border: 1px solid rgba(255,255,255,.25);
+      background: rgba(20,24,28,.85);
+      color: #eee;
+      border-radius: 999px;
+      width: 36px;
+      height: 36px;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .lightbox-cap {
+      position: absolute;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      color: #ddd;
+      font-size: 12px;
+      opacity: 0.9;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div><b>Blender</b> · <span id="mode-label">预览模式</span></div>
+    <div id="status">loading…</div>
+    <div id="paths" style="opacity:.85;margin-top:4px"></div>
+  </div>
+  <div class="toolbar" aria-label="预览工具栏">
+    <div class="toolbar-row" id="toolbar-main">
+      <button type="button" id="btn-still" class="btn-mode active">预览</button>
+      <button type="button" id="btn-glb" class="btn-mode">三维</button>
+      <button type="button" id="btn-measure" class="active" title="显示模型中心点与外包络尺寸刻度（仅三维模式）">尺寸参照</button>
+      <button type="button" id="btn-export-glb" disabled title="下载 exports/model.glb">导出 GLB</button>
+      <button type="button" id="btn-submit-opc" hidden disabled title="提交最终模型到 OPC，并将任务标为完成">提交OPC</button>
+      <button type="button" id="btn-reload">刷新</button>
+    </div>
+    <div class="toolbar-row" id="toolbar-tools">
+      <div
+        class="explode-ctrl"
+        id="explode-ctrl"
+        hidden
+        title="拖拉控制展开程度（仅三维模式）"
+      >
+        <label for="explode-range" id="explode-label">爆炸</label>
+        <input
+          type="range"
+          id="explode-range"
+          min="0"
+          max="100"
+          step="1"
+          value="0"
+          disabled
+          aria-label="展开程度"
+        />
+        <span class="explode-val" id="explode-val">0%</span>
+      </div>
+      <div
+        class="anim-ctrl"
+        id="anim-ctrl"
+        hidden
+        title="播放 GLB 内嵌动画（仅三维模式 · 设备案）"
+      >
+        <button type="button" id="btn-anim-play" disabled>动画</button>
+        <select id="anim-clip" hidden aria-label="动画片段"></select>
+      </div>
+      <div
+        class="scale-ctrl"
+        id="scale-ctrl"
+        title="按比例或目标宽高深缩放模型（仅三维预览，不改磁盘 GLB）"
+      >
+        <label for="scale-factor">缩放</label>
+        <input
+          type="number"
+          id="scale-factor"
+          class="scale-factor"
+          min="0.001"
+          step="0.01"
+          value="1"
+          disabled
+          aria-label="统一缩放倍数"
+        />
+        <label for="scale-w">W</label>
+        <input type="number" id="scale-w" min="0.001" step="0.01" disabled aria-label="目标宽度" />
+        <label for="scale-h">H</label>
+        <input type="number" id="scale-h" min="0.001" step="0.01" disabled aria-label="目标高度" />
+        <label for="scale-d">D</label>
+        <input type="number" id="scale-d" min="0.001" step="0.01" disabled aria-label="目标进深" />
+        <button type="button" id="btn-scale-apply" disabled>应用</button>
+        <button type="button" id="btn-scale-reset" disabled>重置</button>
+        <span class="scale-hint" id="scale-hint">原生 —</span>
+      </div>
+    </div>
+  </div>
+  <div class="ref">
+    <div>多视角证据（与 ThingJS 相同）</div>
+    <img id="ref" src="./reference.png" alt="reference" title="点击放大" />
+    <div class="ref-vp" id="ref-vp">对齐视口</div>
+    <div class="ref-strip" id="ref-strip" aria-label="多视角参考图"></div>
+  </div>
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="参考图放大">
+    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="关闭">×</button>
+    <img id="lightbox-img" alt="reference large" />
+    <div class="lightbox-cap" id="lightbox-cap">点击空白处关闭</div>
+  </div>
+  <div id="still-wrap">
+    <div id="still-empty">等待 Blender 阶段截图…<br/>Agent 写 scripts/build_scene.py 后会自动出图</div>
+    <img id="still" alt="blender stage preview" hidden />
+  </div>
+  <canvas id="c"></canvas>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+    const statusEl = document.getElementById('status');
+    const pathsEl = document.getElementById('paths');
+    const modeLabel = document.getElementById('mode-label');
+    const stillImg = document.getElementById('still');
+    const stillEmpty = document.getElementById('still-empty');
+    const stillWrap = document.getElementById('still-wrap');
+    const canvas = document.getElementById('c');
+    const btnStill = document.getElementById('btn-still');
+    const btnGlb = document.getElementById('btn-glb');
+    const explodeCtrl = document.getElementById('explode-ctrl');
+    const explodeRange = document.getElementById('explode-range');
+    const explodeVal = document.getElementById('explode-val');
+    const animCtrl = document.getElementById('anim-ctrl');
+    const btnAnimPlay = document.getElementById('btn-anim-play');
+    const animClipSelect = document.getElementById('anim-clip');
+    const btnMeasure = document.getElementById('btn-measure');
+    const scaleCtrl = document.getElementById('scale-ctrl');
+    const scaleFactorInput = document.getElementById('scale-factor');
+    const scaleWInput = document.getElementById('scale-w');
+    const scaleHInput = document.getElementById('scale-h');
+    const scaleDInput = document.getElementById('scale-d');
+    const btnScaleApply = document.getElementById('btn-scale-apply');
+    const btnScaleReset = document.getElementById('btn-scale-reset');
+    const scaleHint = document.getElementById('scale-hint');
+    const btnExportGlb = document.getElementById('btn-export-glb');
+    const btnSubmitOpc = document.getElementById('btn-submit-opc');
+    const refImg = document.getElementById('ref');
+    const refStrip = document.getElementById('ref-strip');
+    const refVp = document.getElementById('ref-vp');
+    const lightbox = document.getElementById('lightbox');
+    const lightboxImg = document.getElementById('lightbox-img');
+    const lightboxClose = document.getElementById('lightbox-close');
+    const lightboxCap = document.getElementById('lightbox-cap');
+    const GLB_URL = './exports/model.glb';
+
+    function openRefLightbox(src, caption) {
+      if (!lightbox || !lightboxImg || !src) return;
+      lightboxImg.src = src;
+      if (lightboxCap) {
+        lightboxCap.textContent = caption || '点击空白处关闭';
+      }
+      lightbox.classList.add('open');
+    }
+    function closeRefLightbox() {
+      if (!lightbox) return;
+      lightbox.classList.remove('open');
+    }
+    if (refImg) {
+      refImg.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openRefLightbox(refImg.currentSrc || refImg.src, refVp?.textContent || '参考图');
+      });
+    }
+    if (lightbox) {
+      lightbox.addEventListener('click', (e) => {
+        if (e.target === lightbox || e.target === lightboxClose) closeRefLightbox();
+      });
+    }
+    if (lightboxClose) {
+      lightboxClose.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeRefLightbox();
+      });
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeRefLightbox();
+    });
+    const caseFromPath = (() => {
+      const m = location.pathname.match(/\/(?:opc\/)?(opc-[a-zA-Z0-9._-]+)\//);
+      return m ? m[1] : '';
+    })();
+    const isOpcCase = Boolean(caseFromPath);
+    if (isOpcCase) {
+      document.body.classList.add('opc');
+      if (btnExportGlb) btnExportGlb.textContent = '导出';
+      if (btnSubmitOpc) {
+        btnSubmitOpc.hidden = false;
+        btnSubmitOpc.textContent = '提交 OPC';
+      }
+      const btnReload = document.getElementById('btn-reload');
+      if (btnReload) btnReload.textContent = '刷新';
+    }
+
+    async function probeGlbAvailable() {
+      try {
+        const hr = await fetch(`${GLB_URL}?probe=${Date.now()}`, {
+          method: 'HEAD',
+          cache: 'no-store',
+        });
+        if (!hr.ok) return false;
+        const len = Number(hr.headers.get('content-length') || 0);
+        return !Number.isFinite(len) || len === 0 || len > 200;
+      } catch {
+        try {
+          const r = await fetch(`${GLB_URL}?probe=${Date.now()}`, {
+            method: 'GET',
+            cache: 'no-store',
+            headers: { Range: 'bytes=0-0' },
+          });
+          return r.ok || r.status === 206;
+        } catch {
+          return false;
+        }
+      }
+    }
+
+    async function refreshExportButton() {
+      if (!btnExportGlb) return;
+      const ok = await probeGlbAvailable();
+      btnExportGlb.disabled = !ok;
+      btnExportGlb.title = ok
+        ? '下载 exports/model.glb'
+        : '尚无 exports/model.glb（先跑 Blender 构建）';
+      if (btnSubmitOpc && isOpcCase && !btnSubmitOpc.dataset.submitted) {
+        btnSubmitOpc.disabled = !ok;
+        btnSubmitOpc.title = ok
+          ? '手动提交到 OPC，并将看板任务标为完成'
+          : '尚无 exports/model.glb，无法提交';
+      }
+    }
+
+    async function submitToOpc() {
+      if (!btnSubmitOpc || btnSubmitOpc.disabled || !caseFromPath) return;
+      const prev = statusEl.textContent;
+      btnSubmitOpc.disabled = true;
+      btnSubmitOpc.textContent = '提交中…';
+      try {
+        statusEl.textContent = '正在提交并完成 OPC 任务…';
+        const r = await fetch('/api/opc/sync', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'publish-final',
+            case: caseFromPath,
+            complete: true,
+          }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+        let msg = '';
+        if (data.queued || data.complete) {
+          const pair = [data.filename, data.previewFilename].filter(Boolean).join(' + ');
+          msg = `已提交并完成：${pair || '最终模型.glb + 阶段截图'}`;
+          btnSubmitOpc.dataset.submitted = '1';
+          btnSubmitOpc.textContent = '已提交并完成';
+        } else if (data.reason === 'unchanged' || data.reason === 'already-queued') {
+          const pair = [data.filename, data.previewFilename].filter(Boolean).join(' + ');
+          msg = pair ? `${pair} 已在队列/OPC` : '已在队列/OPC';
+          btnSubmitOpc.dataset.submitted = '1';
+          btnSubmitOpc.textContent = '已提交并完成';
+        } else if (data.reason === 'no-work-glb') {
+          throw new Error('尚未生成 exports/model.glb');
+        } else if (data.reason === 'no-stage-screenshot') {
+          throw new Error('尚未生成阶段截图（renders/blender-preview.png）');
+        } else {
+          msg = `未入队：${data.reason || 'unknown'}`;
+          btnSubmitOpc.textContent = '提交成果到OPC';
+          btnSubmitOpc.disabled = false;
+        }
+        statusEl.textContent = msg;
+        try {
+          parent.postMessage(
+            { type: 'opc-submit-result', ok: true, message: msg, case: caseFromPath },
+            '*',
+          );
+        } catch { /* ignore */ }
+        setTimeout(() => {
+          if (statusEl.textContent === msg) statusEl.textContent = prev;
+        }, 3500);
+      } catch (err) {
+        const message = err?.message || String(err);
+        statusEl.textContent = '提交 OPC 失败：' + message;
+        btnSubmitOpc.textContent = '提交成果到OPC';
+        btnSubmitOpc.disabled = false;
+        try {
+          parent.postMessage(
+            { type: 'opc-submit-result', ok: false, message, case: caseFromPath },
+            '*',
+          );
+        } catch { /* ignore */ }
+      }
+    }
+
+    async function downloadGlb() {
+      if (!btnExportGlb || btnExportGlb.disabled) return;
+      const prev = statusEl.textContent;
+      try {
+        statusEl.textContent = '正在导出 GLB…';
+        const r = await fetch(`${GLB_URL}?t=${Date.now()}`, { cache: 'no-store' });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const blob = await r.blob();
+        if (!blob || blob.size < 200) throw new Error('GLB 文件过小或不存在');
+        const a = document.createElement('a');
+        const url = URL.createObjectURL(blob);
+        a.href = url;
+        a.download = 'model.glb';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        statusEl.textContent = `已导出 model.glb（${(blob.size / 1024).toFixed(0)} KB）`;
+        setTimeout(() => {
+          if (statusEl.textContent.startsWith('已导出')) statusEl.textContent = prev;
+        }, 2500);
+      } catch (err) {
+        statusEl.textContent = '导出失败：' + (err?.message || err);
+        btnExportGlb.disabled = true;
+      }
+    }
+
+    const params = new URLSearchParams(location.search);
+    let refManifest = null;
+    let activeRefId = 'primary';
+
+    function refSrc(view) {
+      const p = (view && (view.path || view.file)) || 'reference.png';
+      return `./${String(p).replace(/^\.\//, '')}?t=${Date.now()}`;
+    }
+
+    function applyActiveReference(id) {
+      activeRefId = id || 'primary';
+      const views = Array.isArray(refManifest?.views) ? refManifest.views : [];
+      const view =
+        views.find((v) => v.id === activeRefId) ||
+        views[0] ||
+        { id: 'primary', path: 'reference.png', viewpoint: 'capture', role: 'primary' };
+      if (refImg) refImg.src = refSrc(view);
+      if (refVp) {
+        const vp = view.viewpoint || view.role || activeRefId;
+        const cap =
+          view.role === 'primary' || String(view.path || '') === 'reference.png'
+            ? ' · 对齐视口'
+            : '';
+        refVp.textContent = `${vp}${cap}（各视角平等证据）`;
+      }
+      if (refStrip) {
+        for (const btn of refStrip.querySelectorAll('button')) {
+          btn.classList.toggle('active', btn.dataset.refId === activeRefId);
+        }
+      }
+    }
+
+    async function loadReferenceManifest() {
+      try {
+        const res = await fetch('./references.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error(String(res.status));
+        refManifest = await res.json();
+      } catch {
+        refManifest = {
+          schema: 'img2thingjs.references.v1',
+          primaryId: 'primary',
+          views: [
+            {
+              id: 'primary',
+              path: 'reference.png',
+              file: 'reference.png',
+              role: 'primary',
+              viewpoint: 'iso',
+            },
+          ],
+        };
+      }
+      const views = Array.isArray(refManifest?.views) ? refManifest.views : [];
+      if (refStrip && views.length > 1) {
+        refStrip.classList.add('visible');
+        refStrip.innerHTML = '';
+        for (const v of views) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.refId = v.id;
+          btn.title = `${v.id} · ${v.viewpoint || v.role || ''}`;
+          const img = document.createElement('img');
+          img.src = refSrc(v);
+          img.alt = v.id;
+          btn.appendChild(img);
+          btn.addEventListener('click', () => applyActiveReference(v.id));
+          btn.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openRefLightbox(img.currentSrc || img.src, btn.title || v.id);
+          });
+          refStrip.appendChild(btn);
+        }
+      }
+      applyActiveReference(refManifest?.primaryId || 'primary');
+    }
+    /** incomplete → still; complete / ?mode=glb → glb */
+    let viewMode = params.get('mode') === 'glb' ? 'glb' : 'still';
+    let lastStillKey = '';
+    let lastPass = '';
+    let complete = false;
+    let glbLoaded = false;
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    // Light gray backdrop so white facades don't read as "dark clay" against #0b0d10.
+    scene.background = new THREE.Color(0xd8dde3);
+    const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 2000);
+    camera.position.set(42, 28, 48);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 4, 0);
+    // r160 OrbitControls 忽略 deltaY：触控板一次滑动会连打几十次满档 dolly → 飞近/飞没。
+    // 关掉内置滚轮，改用按像素增量的缩放，并钳制远近。
+    controls.enableZoom = false;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 1;
+    controls.maxDistance = 500;
+    controls.update();
+
+    /**
+     * Trackpad/mouse wheel: scale camera distance by event delta (not per-event full notch).
+     * @param {WheelEvent} e
+     */
+    function onOrbitWheel(e) {
+      if (viewMode !== 'glb') return;
+      e.preventDefault();
+      let pixels = e.deltaY;
+      if (e.deltaMode === 1) pixels *= 16; // lines
+      else if (e.deltaMode === 2) pixels *= 80; // pages
+      // Pinch-to-zoom on trackpads often arrives as ctrl+wheel with tiny deltas
+      const gain = e.ctrlKey ? 0.0022 : 0.00115;
+      const clamped = Math.max(-140, Math.min(140, pixels));
+      const offset = camera.position.clone().sub(controls.target);
+      const dist = offset.length();
+      if (!(dist > 1e-6)) return;
+      // deltaY>0（下滑）拉远；deltaY<0（上滑）推近 —— 与常见 OrbitControls 一致
+      const next = THREE.MathUtils.clamp(
+        dist * Math.exp(clamped * gain),
+        controls.minDistance,
+        controls.maxDistance,
+      );
+      offset.multiplyScalar(next / dist);
+      camera.position.copy(controls.target).add(offset);
+      controls.update();
+    }
+    renderer.domElement.addEventListener('wheel', onOrbitWheel, { passive: false });
+
+    /** Clamp orbit distance + camera clip planes from model extent. */
+    function applyOrbitLimits(extent, center) {
+      const e = Math.max(Number(extent) || 1, 1);
+      const dist = camera.position.distanceTo(center);
+      controls.minDistance = Math.max(e * 0.12, 0.4);
+      controls.maxDistance = Math.max(e * 14, dist * 2.5, 20);
+      camera.near = Math.min(Math.max(controls.minDistance / 80, 0.05), 1);
+      camera.far = Math.max(controls.maxDistance * 5, 2000);
+      camera.updateProjectionMatrix();
+      // Keep current distance inside new clamps
+      const offset = camera.position.clone().sub(controls.target);
+      const d = offset.length();
+      if (d > 1e-6) {
+        const next = THREE.MathUtils.clamp(d, controls.minDistance, controls.maxDistance);
+        offset.multiplyScalar(next / d);
+        camera.position.copy(controls.target).add(offset);
+      }
+      controls.update();
+    }
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.35);
+    sun.position.set(30, 50, 20);
+    scene.add(sun);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.45);
+    fill.position.set(-25, 20, -15);
+    scene.add(fill);
+
+    let root = null;
+    const loader = new GLTFLoader();
+
+    /** Measure helpers: CAD-style rulers + small screen-fixed labels. */
+    let measureEnabled = true;
+    /** @type {THREE.Group | null} */
+    let measureGroup = null;
+    /** @type {THREE.Box3 | null} */
+    let measureBox = null;
+
+    const labelRenderer = new CSS2DRenderer();
+    labelRenderer.setSize(innerWidth, innerHeight);
+    labelRenderer.domElement.style.position = 'fixed';
+    labelRenderer.domElement.style.inset = '0';
+    labelRenderer.domElement.style.pointerEvents = 'none';
+    labelRenderer.domElement.style.zIndex = '12';
+    labelRenderer.domElement.style.display = 'none';
+    document.body.appendChild(labelRenderer.domElement);
+
+    function niceStep(span) {
+      const s = Math.max(Number(span) || 1, 1e-6);
+      const exp = Math.floor(Math.log10(s));
+      const base = Math.pow(10, exp);
+      const n = s / base;
+      if (n <= 2) return base * 0.5;
+      if (n <= 5) return base;
+      return base * 2;
+    }
+
+    function makeCssLabel(text, className) {
+      const el = document.createElement('div');
+      el.className = className;
+      el.textContent = text;
+      const obj = new CSS2DObject(el);
+      obj.center.set(0.5, 0.5);
+      return obj;
+    }
+
+    function addLine(group, a, b, color, opacity = 1) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute([a.x, a.y, a.z, b.x, b.y, b.z], 3),
+      );
+      group.add(
+        new THREE.Line(
+          geo,
+          new THREE.LineBasicMaterial({
+            color,
+            transparent: opacity < 1,
+            opacity,
+            depthTest: false,
+          }),
+        ),
+      );
+    }
+
+    /** CAD dimension: extension lines + baseline + arrowheads + dense ticks + tiny labels. */
+    function addCadRuler(group, from, to, axis, color, title, step, boxCornerA, boxCornerB) {
+      const dir = to.clone().sub(from);
+      const len = dir.length();
+      if (!(len > 1e-6)) return;
+      dir.multiplyScalar(1 / len);
+      const tickDir =
+        axis === 'x'
+          ? new THREE.Vector3(0, 0, -1)
+          : axis === 'y'
+            ? new THREE.Vector3(1, 0, 0)
+            : new THREE.Vector3(-1, 0, 0);
+      // For Y ruler standing on XZ, ticks go along +X; for X along -Z; for Z along -X
+      if (axis === 'x') tickDir.set(0, 1, 0);
+      else if (axis === 'y') tickDir.set(1, 0, 0);
+      else tickDir.set(0, 1, 0);
+
+      const tickMaj = Math.max(len * 0.028, 0.025);
+      const tickMin = tickMaj * 0.55;
+      const arrow = Math.max(len * 0.03, 0.02);
+
+      // Extension lines from box edge to ruler
+      if (boxCornerA) addLine(group, boxCornerA, from, color, 0.35);
+      if (boxCornerB) addLine(group, boxCornerB, to, color, 0.35);
+
+      // Baseline
+      addLine(group, from, to, color, 1);
+
+      // Arrow heads at ends (open V)
+      const side = tickDir.clone().multiplyScalar(arrow * 0.45);
+      for (const end of [from, to]) {
+        const inward = end === from ? dir.clone() : dir.clone().negate();
+        const tipBase = end.clone().addScaledVector(inward, arrow);
+        addLine(group, end, tipBase.clone().add(side), color, 0.95);
+        addLine(group, end, tipBase.clone().addScaledVector(side, -1), color, 0.95);
+        // end cap tick
+        addLine(
+          group,
+          end.clone().addScaledVector(tickDir, -tickMaj),
+          end.clone().addScaledVector(tickDir, tickMaj),
+          color,
+          1,
+        );
+      }
+
+      // Dense ruler ticks (minor = step/5 when reasonable)
+      const st = Math.max(Number(step) || 1, 1e-6);
+      let minor = st / 5;
+      if (len / minor > 80) minor = st / 2;
+      if (len / minor > 80) minor = st;
+      for (let d = 0; d <= len + 1e-9; d += minor) {
+        const t = Math.min(d, len);
+        const p = from.clone().addScaledVector(dir, t);
+        const onMajor = Math.abs(t / st - Math.round(t / st)) < 1e-6;
+        const h = onMajor ? tickMaj : tickMin;
+        addLine(
+          group,
+          p.clone().addScaledVector(tickDir, -h * 0.15),
+          p.clone().addScaledVector(tickDir, h),
+          color,
+          onMajor ? 0.95 : 0.45,
+        );
+        // Numeric tick every major (skip 0 and full length — title covers those)
+        if (onMajor && t > st * 0.25 && t < len - st * 0.25) {
+          const tickLab = makeCssLabel(
+            (Math.round(t / st) * st).toFixed(st >= 1 ? 0 : 2),
+            'measure-tick-label',
+          );
+          tickLab.position.copy(p).addScaledVector(tickDir, h * 1.65);
+          group.add(tickLab);
+        }
+      }
+
+      // Mid title (small, screen-fixed)
+      const mid = from.clone().lerp(to, 0.5).addScaledVector(tickDir, tickMaj * 2.2);
+      const lab = makeCssLabel(title, `measure-label axis-${axis}`);
+      lab.position.copy(mid);
+      group.add(lab);
+    }
+
+    function clearMeasureHelpers() {
+      if (!measureGroup) return;
+      scene.remove(measureGroup);
+      measureGroup.traverse((o) => {
+        if (o.geometry) o.geometry.dispose?.();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose?.());
+          else {
+            o.material.map?.dispose?.();
+            o.material.dispose?.();
+          }
+        }
+        if (o.element?.parentNode) o.element.parentNode.removeChild(o.element);
+      });
+      measureGroup = null;
+    }
+
+    function rebuildMeasureHelpers(box) {
+      clearMeasureHelpers();
+      if (!box || box.isEmpty()) return;
+      measureBox = box.clone();
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const min = box.min.clone();
+      const max = box.max.clone();
+      const g = new THREE.Group();
+      g.name = 'measure-helpers';
+
+      // Light bounding box
+      const helper = new THREE.Box3Helper(measureBox, 0x7a90a8);
+      if (helper.material) {
+        helper.material.depthTest = false;
+        helper.material.transparent = true;
+        helper.material.opacity = 0.55;
+      }
+      g.add(helper);
+
+      // Compact center marker (no giant billboard)
+      const minDim = Math.max(Math.min(size.x, size.y, size.z), 0.05);
+      const axesLen = Math.min(Math.max(minDim * 0.12, 0.06), Math.max(size.x, size.y, size.z) * 0.18);
+      const axes = new THREE.AxesHelper(axesLen);
+      axes.position.copy(center);
+      axes.renderOrder = 998;
+      g.add(axes);
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(Math.max(axesLen * 0.07, 0.012), 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0xffcc33, depthTest: false }),
+      );
+      sphere.position.copy(center);
+      sphere.renderOrder = 999;
+      g.add(sphere);
+      const cLab = makeCssLabel(
+        `C ${center.x.toFixed(2)},${center.y.toFixed(2)},${center.z.toFixed(2)}`,
+        'measure-label center',
+      );
+      cLab.position.set(center.x, center.y + axesLen * 1.15, center.z);
+      g.add(cLab);
+
+      // Rulers offset outside the box (CAD style)
+      const pad = Math.max(Math.max(size.x, size.y, size.z) * 0.06, 0.04);
+      const y0 = min.y;
+      const xFrom = new THREE.Vector3(min.x, y0 - pad, min.z - pad);
+      const xTo = new THREE.Vector3(max.x, y0 - pad, min.z - pad);
+      const zFrom = new THREE.Vector3(min.x - pad, y0 - pad, min.z);
+      const zTo = new THREE.Vector3(min.x - pad, y0 - pad, max.z);
+      const yFrom = new THREE.Vector3(max.x + pad, min.y, min.z - pad);
+      const yTo = new THREE.Vector3(max.x + pad, max.y, min.z - pad);
+
+      addCadRuler(
+        g,
+        xFrom,
+        xTo,
+        'x',
+        0xb84444,
+        `W ${size.x.toFixed(2)}`,
+        niceStep(size.x),
+        new THREE.Vector3(min.x, y0, min.z),
+        new THREE.Vector3(max.x, y0, min.z),
+      );
+      addCadRuler(
+        g,
+        yFrom,
+        yTo,
+        'y',
+        0x3a8a4a,
+        `H ${size.y.toFixed(2)}`,
+        niceStep(size.y),
+        new THREE.Vector3(max.x, min.y, min.z),
+        new THREE.Vector3(max.x, max.y, min.z),
+      );
+      addCadRuler(
+        g,
+        zFrom,
+        zTo,
+        'z',
+        0x3a6aaa,
+        `D ${size.z.toFixed(2)}`,
+        niceStep(size.z),
+        new THREE.Vector3(min.x, y0, min.z),
+        new THREE.Vector3(min.x, y0, max.z),
+      );
+
+      measureGroup = g;
+      measureGroup.visible = measureEnabled && viewMode === 'glb';
+      labelRenderer.domElement.style.display =
+        measureEnabled && viewMode === 'glb' ? 'block' : 'none';
+      scene.add(measureGroup);
+    }
+
+    function setMeasureEnabled(on) {
+      measureEnabled = !!on;
+      btnMeasure?.classList.toggle('active', measureEnabled);
+      if (measureGroup) measureGroup.visible = measureEnabled && viewMode === 'glb';
+      else if (measureEnabled && measureBox) rebuildMeasureHelpers(measureBox);
+      labelRenderer.domElement.style.display =
+        measureEnabled && viewMode === 'glb' && measureGroup ? 'block' : 'none';
+    }
+
+    /** Preview-only uniform scale (does not rewrite exports/model.glb). */
+    let modelScale = 1;
+    /** @type {THREE.Vector3 | null} native bbox center at scale=1 */
+    let nativeCenter = null;
+    /** @type {THREE.Vector3 | null} native W/H/D at scale=1 */
+    let nativeSize = null;
+    /** Which size field the user last edited: 'w'|'h'|'d'|null */
+    let scaleSizeDrive = null;
+
+    function formatSizeVec(v) {
+      if (!v) return '—';
+      return `${v.x.toFixed(2)}×${v.y.toFixed(2)}×${v.z.toFixed(2)}`;
+    }
+
+    function refreshScaleUi() {
+      const glb = viewMode === 'glb' && !!root && !!nativeSize;
+      scaleCtrl?.classList.toggle('visible', viewMode === 'glb');
+      scaleCtrl?.classList.toggle('is-disabled', !glb);
+      for (const el of [
+        scaleFactorInput,
+        scaleWInput,
+        scaleHInput,
+        scaleDInput,
+        btnScaleApply,
+        btnScaleReset,
+      ]) {
+        if (el) el.disabled = !glb;
+      }
+      if (!nativeSize || !nativeCenter) {
+        if (scaleHint) scaleHint.textContent = '原生尺寸 —';
+        return;
+      }
+      const cur = nativeSize.clone().multiplyScalar(modelScale);
+      if (scaleFactorInput && document.activeElement !== scaleFactorInput) {
+        scaleFactorInput.value = String(Number(modelScale.toFixed(6)));
+      }
+      if (scaleWInput && document.activeElement !== scaleWInput) {
+        scaleWInput.value = cur.x.toFixed(3);
+      }
+      if (scaleHInput && document.activeElement !== scaleHInput) {
+        scaleHInput.value = cur.y.toFixed(3);
+      }
+      if (scaleDInput && document.activeElement !== scaleDInput) {
+        scaleDInput.value = cur.z.toFixed(3);
+      }
+      if (scaleHint) {
+        scaleHint.textContent = `原生 ${formatSizeVec(nativeSize)} · 当前×${modelScale.toFixed(3)}`;
+      }
+    }
+
+    function updateStatusAfterScale() {
+      if (!root || !nativeSize || !nativeCenter) return;
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      rebuildMeasureHelpers(box);
+      const radius = Math.max(size.x, size.y, size.z, 1);
+      applyOrbitLimits(radius, center);
+      statusEl.textContent = `ready · GLB · ${size.x.toFixed(2)}×${size.y.toFixed(2)}×${size.z.toFixed(2)} · 中心(${center.x.toFixed(2)},${center.y.toFixed(2)},${center.z.toFixed(2)}) · 缩放×${modelScale.toFixed(3)} · ${lastPass || ''}`;
+      if (window.__IMG2_BLENDER) {
+        window.__IMG2_BLENDER.modelScale = modelScale;
+        window.__IMG2_BLENDER.measureBox = measureBox?.clone?.() || null;
+        window.__IMG2_BLENDER.nativeSize = nativeSize.clone();
+      }
+      refreshScaleUi();
+    }
+
+    /**
+     * Uniform scale around native bbox center so the visual center stays put.
+     * @param {number} scale
+     * @param {{ refitCamera?: boolean }} [opts]
+     */
+    function applyModelScale(scale, opts = {}) {
+      if (!root || !nativeCenter || !nativeSize) return false;
+      const s = Math.max(Number(scale) || 0, 1e-6);
+      // Scaling invalidates explode base poses — collapse first.
+      if (explodeAmount > 0 || explodeDisplay > 0) {
+        setExplodeAmount(0);
+        explodeDisplay = 0;
+        applyExplodePose(0);
+      }
+      modelScale = s;
+      root.scale.setScalar(s);
+      // worldCenter = position + s * localCenter; localCenter≈nativeCenter when pos was 0 at load
+      root.position.copy(nativeCenter).multiplyScalar(1 - s);
+      root.updateMatrixWorld(true);
+      collectExplodeParts(root);
+      refreshExplodeButton();
+      updateStatusAfterScale();
+      if (opts.refitCamera) {
+        const box = new THREE.Box3().setFromObject(root);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        controls.target.copy(center);
+        const radius = Math.max(size.x, size.y, size.z, 1);
+        camera.position.set(
+          center.x + radius * 1.4,
+          center.y + radius * 0.9,
+          center.z + radius * 1.5,
+        );
+        applyOrbitLimits(radius, center);
+      }
+      return true;
+    }
+
+    function resolveScaleFromInputs() {
+      if (!nativeSize) return null;
+      const factorRaw = scaleFactorInput ? Number(scaleFactorInput.value) : NaN;
+      const w = scaleWInput ? Number(scaleWInput.value) : NaN;
+      const h = scaleHInput ? Number(scaleHInput.value) : NaN;
+      const d = scaleDInput ? Number(scaleDInput.value) : NaN;
+      // Prefer the size field the user last edited; else factor.
+      if (scaleSizeDrive === 'w' && Number.isFinite(w) && w > 0 && nativeSize.x > 1e-9) {
+        return w / nativeSize.x;
+      }
+      if (scaleSizeDrive === 'h' && Number.isFinite(h) && h > 0 && nativeSize.y > 1e-9) {
+        return h / nativeSize.y;
+      }
+      if (scaleSizeDrive === 'd' && Number.isFinite(d) && d > 0 && nativeSize.z > 1e-9) {
+        return d / nativeSize.z;
+      }
+      if (Number.isFinite(factorRaw) && factorRaw > 0) return factorRaw;
+      // Fallback: any filled size field
+      if (Number.isFinite(w) && w > 0 && nativeSize.x > 1e-9) return w / nativeSize.x;
+      if (Number.isFinite(h) && h > 0 && nativeSize.y > 1e-9) return h / nativeSize.y;
+      if (Number.isFinite(d) && d > 0 && nativeSize.z > 1e-9) return d / nativeSize.z;
+      return null;
+    }
+
+    function onScaleFactorEdit() {
+      scaleSizeDrive = null;
+      const s = Number(scaleFactorInput?.value);
+      if (!Number.isFinite(s) || s <= 0 || !nativeSize) return;
+      if (scaleWInput) scaleWInput.value = (nativeSize.x * s).toFixed(3);
+      if (scaleHInput) scaleHInput.value = (nativeSize.y * s).toFixed(3);
+      if (scaleDInput) scaleDInput.value = (nativeSize.z * s).toFixed(3);
+    }
+
+    function onScaleSizeEdit(axis) {
+      scaleSizeDrive = axis;
+      if (!nativeSize) return;
+      const map = { w: scaleWInput, h: scaleHInput, d: scaleDInput };
+      const native = { w: nativeSize.x, h: nativeSize.y, d: nativeSize.z };
+      const val = Number(map[axis]?.value);
+      if (!Number.isFinite(val) || val <= 0 || native[axis] <= 1e-9) return;
+      const s = val / native[axis];
+      if (scaleFactorInput) scaleFactorInput.value = String(Number(s.toFixed(6)));
+      if (axis !== 'w' && scaleWInput) scaleWInput.value = (nativeSize.x * s).toFixed(3);
+      if (axis !== 'h' && scaleHInput) scaleHInput.value = (nativeSize.y * s).toFixed(3);
+      if (axis !== 'd' && scaleDInput) scaleDInput.value = (nativeSize.z * s).toFixed(3);
+    }
+
+    /** @type {{ obj: THREE.Object3D, base: THREE.Vector3, dir: THREE.Vector3, travel: number }[]} */
+    let explodeParts = [];
+    let explodeAmount = 0; // 0..1 from slider
+    let explodeDisplay = 0; // smoothed for render
+    let isEquipmentCase = false;
+    let isCadCase = false;
+    /** @type {'equipment' | 'floors' | null} */
+    let explodeMode = null;
+    const EXPLODE_DISTANCE_FACTOR = 0.85; // × model radius
+    const FLOOR_EXPAND_GAP = 1.35; // × storey height between floors when fully expanded
+    const explodeLabelEl = document.getElementById('explode-label');
+    /** @type {THREE.AnimationMixer | null} */
+    let animMixer = null;
+    /** @type {THREE.AnimationAction[]} */
+    let animActions = [];
+    let animPlaying = false;
+    const animClock = new THREE.Clock();
+
+    function partNameLooksLikeEquipment(name) {
+      return /^(mass-|cue-|detail-|part-|node)/i.test(String(name || ''));
+    }
+
+    function floorLevelFromName(name) {
+      const m = String(name || '').match(/mass-floor-(\d+)/i);
+      return m ? Number(m[1]) : null;
+    }
+
+    function collectFloorExplodeParts(sceneRoot) {
+      explodeParts = [];
+      if (!sceneRoot) return;
+      /** @type {{ obj: THREE.Object3D, level: number, height: number }[]} */
+      const floors = [];
+      sceneRoot.traverse((o) => {
+        if (!o || !o.isMesh) return;
+        const lv = floorLevelFromName(o.name);
+        if (lv == null) return;
+        const box = new THREE.Box3().setFromObject(o);
+        if (box.isEmpty()) return;
+        const size = box.getSize(new THREE.Vector3());
+        floors.push({ obj: o, level: lv, height: Math.max(size.y, 2.4) });
+      });
+      floors.sort((a, b) => a.level - b.level);
+      if (floors.length < 2) return;
+      const storey = floors.reduce((s, f) => s + f.height, 0) / floors.length;
+      const gap = storey * FLOOR_EXPAND_GAP;
+      for (const f of floors) {
+        // glTF Y-up: lift upper floors along +Y relative to ground floor
+        const liftIndex = Math.max(0, f.level - 1);
+        explodeParts.push({
+          obj: f.obj,
+          base: f.obj.position.clone(),
+          dir: new THREE.Vector3(0, 1, 0),
+          travel: liftIndex * gap,
+        });
+      }
+      // Keep roof / balcony with their nearest floor if named
+      sceneRoot.traverse((o) => {
+        if (!o || !o.isMesh) return;
+        const n = String(o.name || '');
+        if (!/^mass-(roof|balcony)/i.test(n)) return;
+        const box = new THREE.Box3().setFromObject(o);
+        if (box.isEmpty()) return;
+        const cy = box.getCenter(new THREE.Vector3()).y;
+        let best = floors[floors.length - 1];
+        let bestDist = Infinity;
+        for (const f of floors) {
+          const fb = new THREE.Box3().setFromObject(f.obj);
+          const fy = fb.getCenter(new THREE.Vector3()).y;
+          const d = Math.abs(cy - fy);
+          if (d < bestDist) {
+            bestDist = d;
+            best = f;
+          }
+        }
+        const liftIndex = Math.max(0, best.level - 1);
+        explodeParts.push({
+          obj: o,
+          base: o.position.clone(),
+          dir: new THREE.Vector3(0, 1, 0),
+          travel: liftIndex * gap,
+        });
+      });
+    }
+
+    function collectEquipmentExplodeParts(sceneRoot) {
+      explodeParts = [];
+      if (!sceneRoot) return;
+      const modelBox = new THREE.Box3().setFromObject(sceneRoot);
+      const modelCenter = modelBox.getCenter(new THREE.Vector3());
+      const modelSize = modelBox.getSize(new THREE.Vector3());
+      const modelRadius = Math.max(modelSize.x, modelSize.y, modelSize.z, 1) * 0.5;
+
+      const candidates = [];
+      sceneRoot.traverse((o) => {
+        if (!o || o === sceneRoot) return;
+        if (!o.isMesh && !o.isGroup && !o.isObject3D) return;
+        const n = o.name || '';
+        if (partNameLooksLikeEquipment(n) && (o.isMesh || o.children?.length)) {
+          candidates.push(o);
+        }
+      });
+
+      let targets = [];
+      if (candidates.length >= 2) {
+        const set = new Set(candidates);
+        targets = candidates.filter((o) => {
+          let p = o.parent;
+          while (p && p !== sceneRoot) {
+            if (set.has(p)) return false;
+            p = p.parent;
+          }
+          return true;
+        });
+      } else {
+        targets = (sceneRoot.children || []).filter((c) => {
+          const b = new THREE.Box3().setFromObject(c);
+          return !b.isEmpty();
+        });
+      }
+
+      if (targets.length < 2) {
+        const meshes = [];
+        sceneRoot.traverse((o) => {
+          if (o.isMesh) meshes.push(o);
+        });
+        targets = meshes.filter((m) => {
+          const b = new THREE.Box3().setFromObject(m);
+          const s = b.getSize(new THREE.Vector3());
+          return Math.max(s.x, s.y, s.z) > modelRadius * 0.02;
+        });
+      }
+
+      for (const obj of targets) {
+        const box = new THREE.Box3().setFromObject(obj);
+        if (box.isEmpty()) continue;
+        const center = box.getCenter(new THREE.Vector3());
+        const dir = center.clone().sub(modelCenter);
+        if (dir.lengthSq() < 1e-8) {
+          const i = explodeParts.length;
+          const ang = (i / Math.max(targets.length, 1)) * Math.PI * 2;
+          dir.set(Math.cos(ang), 0.15, Math.sin(ang));
+        }
+        dir.normalize();
+        explodeParts.push({
+          obj,
+          base: obj.position.clone(),
+          dir,
+          travel: modelRadius * EXPLODE_DISTANCE_FACTOR,
+        });
+      }
+    }
+
+    function collectExplodeParts(sceneRoot) {
+      if (explodeMode === 'floors') {
+        collectFloorExplodeParts(sceneRoot);
+        return;
+      }
+      if (explodeMode === 'equipment') {
+        collectEquipmentExplodeParts(sceneRoot);
+        return;
+      }
+      explodeParts = [];
+    }
+
+    function applyExplodePose(t) {
+      const k = Math.max(0, Math.min(1, t));
+      for (const p of explodeParts) {
+        p.obj.position.copy(p.base).addScaledVector(p.dir, p.travel * k);
+      }
+    }
+
+    function syncExplodeSliderUi(pct) {
+      const p = Math.max(0, Math.min(100, Math.round(pct)));
+      if (explodeRange && Number(explodeRange.value) !== p) {
+        explodeRange.value = String(p);
+      }
+      if (explodeVal) explodeVal.textContent = `${p}%`;
+    }
+
+    function setExplodeAmount(t, { fromSlider = false } = {}) {
+      const k = Math.max(0, Math.min(1, Number(t) || 0));
+      explodeAmount = k;
+      if (!fromSlider) syncExplodeSliderUi(k * 100);
+      // Keep display close; tick will ease if needed
+      if (Math.abs(explodeDisplay - explodeAmount) > 0.25) {
+        explodeDisplay = explodeAmount;
+        applyExplodePose(explodeDisplay);
+      }
+    }
+
+    function refreshExplodeButton() {
+      if (!explodeCtrl || !explodeRange) return;
+      const show = Boolean(explodeMode);
+      explodeCtrl.hidden = !show;
+      explodeCtrl.classList.toggle('visible', show);
+      if (explodeLabelEl) {
+        explodeLabelEl.textContent =
+          explodeMode === 'floors' ? '楼层展开' : '爆炸图';
+      }
+      const minParts = explodeMode === 'floors' ? 2 : 2;
+      const can =
+        show && viewMode === 'glb' && glbLoaded && explodeParts.length >= minParts;
+      explodeRange.disabled = !can;
+      explodeCtrl.classList.toggle('is-disabled', !can);
+      const readyHint =
+        explodeMode === 'floors'
+          ? '拖拉展开楼层（0% 叠合 · 100% 分层拉开）'
+          : '拖拉控制爆炸程度（0% 装配 · 100% 全拆）';
+      const shortHint =
+        explodeMode === 'floors'
+          ? '楼层不足，无法展开（需 ≥2 个 mass-floor-*）'
+          : '部件不足，无法爆炸（需 ≥2 个可识别部件）';
+      explodeCtrl.title = can
+        ? readyHint
+        : show
+          ? viewMode !== 'glb'
+            ? '请先切换到三维模式'
+            : shortHint
+          : '当前案不支持展开';
+      if (!can && explodeAmount > 0) {
+        setExplodeAmount(0);
+        explodeDisplay = 0;
+        applyExplodePose(0);
+      }
+    }
+
+    function disposeAnimations() {
+      if (animMixer) {
+        try {
+          animMixer.stopAllAction();
+        } catch { /* ignore */ }
+      }
+      animMixer = null;
+      animActions = [];
+      animPlaying = false;
+      if (animClipSelect) {
+        animClipSelect.innerHTML = '';
+        animClipSelect.hidden = true;
+      }
+      if (btnAnimPlay) {
+        btnAnimPlay.classList.remove('playing');
+        btnAnimPlay.textContent = '播放动画';
+      }
+    }
+
+    function setupAnimations(gltf) {
+      disposeAnimations();
+      const clips = Array.isArray(gltf?.animations) ? gltf.animations : [];
+      if (!root || !clips.length) {
+        refreshAnimButton();
+        return;
+      }
+      animMixer = new THREE.AnimationMixer(root);
+      animActions = clips.map((clip) => animMixer.clipAction(clip));
+      if (animClipSelect) {
+        animClipSelect.innerHTML = '';
+        clips.forEach((clip, i) => {
+          const opt = document.createElement('option');
+          opt.value = String(i);
+          opt.textContent = clip.name || `动画 ${i + 1}`;
+          animClipSelect.appendChild(opt);
+        });
+        animClipSelect.hidden = clips.length < 2;
+        animClipSelect.value = '0';
+      }
+      refreshAnimButton();
+    }
+
+    function selectedAnimAction() {
+      if (!animActions.length) return null;
+      const idx = Math.max(
+        0,
+        Math.min(
+          animActions.length - 1,
+          Number(animClipSelect?.value || 0) || 0,
+        ),
+      );
+      return animActions[idx] || animActions[0];
+    }
+
+    function setAnimPlaying(on) {
+      const action = selectedAnimAction();
+      if (!action || !animMixer) return;
+      if (on) {
+        // 爆炸位移与动画通道冲突：播放前复位装配姿态
+        if (explodeAmount > 0 || explodeDisplay > 0) {
+          setExplodeAmount(0);
+          explodeDisplay = 0;
+          applyExplodePose(0);
+        }
+        animActions.forEach((a) => {
+          if (a !== action) a.stop();
+        });
+        action.reset();
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        action.clampWhenFinished = false;
+        action.paused = false;
+        action.play();
+        animPlaying = true;
+      } else {
+        action.paused = true;
+        animPlaying = false;
+      }
+      refreshAnimButton();
+    }
+
+    function refreshAnimButton() {
+      if (!animCtrl || !btnAnimPlay) return;
+      const show = isEquipmentCase;
+      animCtrl.hidden = !show;
+      animCtrl.classList.toggle('visible', show);
+      const hasClips = animActions.length > 0;
+      const can = show && viewMode === 'glb' && glbLoaded && hasClips;
+      btnAnimPlay.disabled = !can;
+      if (animClipSelect) animClipSelect.disabled = !can;
+      animCtrl.classList.toggle('is-disabled', show && !can);
+      btnAnimPlay.classList.toggle('playing', Boolean(can && animPlaying));
+      btnAnimPlay.textContent = can && animPlaying ? '暂停动画' : '播放动画';
+      animCtrl.title = can
+        ? '播放 / 暂停 GLB 内嵌动画（循环）'
+        : show
+          ? viewMode !== 'glb'
+            ? '请先切换到三维模式'
+            : !glbLoaded
+              ? '请先加载 GLB'
+              : '当前 GLB 无动画片段（需 Agent 在 Blender 中写关键帧并导出）'
+          : '仅设备案可用';
+      if (!can && animPlaying) {
+        animActions.forEach((a) => a.stop());
+        animPlaying = false;
+        btnAnimPlay.classList.remove('playing');
+        btnAnimPlay.textContent = '播放动画';
+      }
+    }
+
+    async function detectEquipmentCase() {
+      try {
+        const kind = await fetchJson(`./reviews/project-kind.json?t=${Date.now()}`);
+        if (kind && String(kind.kind || '').toLowerCase() === 'equipment') {
+          return true;
+        }
+      } catch { /* ignore */ }
+      try {
+        const mode = await fetchJson(`./reviews/equipment-mode.json?t=${Date.now()}`);
+        if (mode && mode.enabled === true) return true;
+      } catch { /* ignore */ }
+      return false;
+    }
+
+    async function detectCadCase() {
+      try {
+        const kind = await fetchJson(`./reviews/project-kind.json?t=${Date.now()}`);
+        if (kind && String(kind.kind || '').toLowerCase() === 'cad') return true;
+      } catch { /* ignore */ }
+      try {
+        const sem = await fetchJson(`./reviews/cad-semantics.json?t=${Date.now()}`);
+        if (sem && (sem.floors || sem.schema)) return true;
+      } catch { /* ignore */ }
+      try {
+        const gate = await fetchJson(`./reviews/cad-gate.json?t=${Date.now()}`);
+        if (gate && gate.ok) return true;
+      } catch { /* ignore */ }
+      return false;
+    }
+
+    function resolveExplodeMode() {
+      if (isCadCase) return 'floors';
+      if (isEquipmentCase) return 'equipment';
+      return null;
+    }
+
+    function setView(mode) {
+      viewMode = mode;
+      const still = mode === 'still';
+      stillWrap.style.display = still ? 'flex' : 'none';
+      canvas.style.display = still ? 'none' : 'block';
+      btnStill.classList.toggle('active', still);
+      btnGlb.classList.toggle('active', !still);
+      modeLabel.textContent = still ? '预览模式' : '三维模式';
+      if (still && explodeAmount > 0) {
+        setExplodeAmount(0);
+        explodeDisplay = 0;
+        applyExplodePose(0);
+      }
+      if (still && animPlaying) setAnimPlaying(false);
+      if (!still && !glbLoaded) void loadGlb();
+      if (!still) {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(innerWidth, innerHeight);
+        labelRenderer.setSize(innerWidth, innerHeight);
+      }
+      if (measureGroup) measureGroup.visible = measureEnabled && !still;
+      labelRenderer.domElement.style.display =
+        measureEnabled && !still && measureGroup ? 'block' : 'none';
+      if (btnMeasure) {
+        btnMeasure.disabled = still;
+        btnMeasure.title = still
+          ? '请先切换到三维模式'
+          : '显示模型中心点与外包络尺寸刻度（仅三维模式）';
+      }
+      refreshScaleUi();
+      refreshExplodeButton();
+      refreshAnimButton();
+    }
+
+    async function fetchJson(url) {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) return null;
+        return await r.json();
+      } catch {
+        return null;
+      }
+    }
+
+    async function headOk(url) {
+      try {
+        const r = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+        return r.ok;
+      } catch {
+        return false;
+      }
+    }
+
+    /**
+     * Prefer blender-preview.png (runtime ensure after every CLI).
+     * Fall back to pass / stage stills the agent may have written under other names
+     * so refinement never shows a blank stage while geometry already exists in .blend.
+     */
+    async function resolveStillUrl(pass) {
+      const passKey = String(pass || '')
+        .replace(/-pass$/i, '')
+        .replace(/_/g, '-');
+      const candidates = [
+        './renders/blender-preview.png',
+        pass ? `./renders/blender-${pass}.png` : null,
+        passKey ? `./renders/blender-${passKey}.png` : null,
+        passKey ? `./renders/${passKey}.png` : null,
+        './renders/form.png',
+        './renders/form-refinement.png',
+        './renders/structural.png',
+        './renders/blockout.png',
+        './renders/material.png',
+      ].filter(Boolean);
+      for (const rel of candidates) {
+        const probe = `${rel}?probe=${Date.now()}`;
+        const ok = await headOk(probe);
+        if (ok) return rel;
+      }
+      return null;
+    }
+
+    async function refreshStill(force) {
+      const sculpt = await fetchJson(`./reviews/sculpt-pass.json?t=${Date.now()}`);
+      const build = await fetchJson(`./reviews/blender-build.json?t=${Date.now()}`);
+      const pipe = await fetchJson(`./reviews/pipeline-status.json?t=${Date.now()}`);
+      // When gate failed, prefer pipeline currentPass (not agent-claimed material leap).
+      const pass =
+        (pipe && pipe.gateFailed && pipe.currentPass) ||
+        (sculpt && sculpt.sculptPass) ||
+        (pipe && pipe.currentPass) ||
+        (build && build.sculptPass) ||
+        'blockout';
+      const gateFailed = pipe && pipe.gateFailed === true;
+      const statusDone =
+        pipe &&
+        pipe.gateFailed === false &&
+        (pass === 'material-pass' || pipe.statusLabel?.includes?.('完成'));
+      complete = Boolean(statusDone) && !gateFailed;
+
+      const stillRel = await resolveStillUrl(pass);
+      // Include Content-Length so post-CLI ensure (same path, new bytes) always refreshes.
+      let stillLen = '';
+      if (stillRel) {
+        try {
+          const hr = await fetch(`${stillRel}?probe=${Date.now()}`, {
+            method: 'HEAD',
+            cache: 'no-store',
+          });
+          stillLen = hr.headers.get('content-length') || hr.headers.get('last-modified') || '';
+        } catch {
+          /* ignore */
+        }
+      }
+      const key = stillRel
+        ? `${stillRel}|${stillLen}|${pass}|${build?.updatedAt || ''}|${sculpt?.updatedAt || ''}`
+        : `none|${pass}`;
+
+      if (force || key !== lastStillKey) {
+        lastStillKey = key;
+        lastPass = pass;
+        if (stillRel) {
+          stillImg.hidden = false;
+          stillEmpty.hidden = true;
+          stillImg.src = `${stillRel}?t=${Date.now()}`;
+          const env = build?.envelope;
+          const envTxt =
+            env && env.w > 0
+              ? ` · 体块 ${Number(env.w).toFixed(1)}×${Number(env.d).toFixed(1)}×${Number(env.h).toFixed(1)}`
+              : '';
+          statusEl.textContent = complete
+            ? `完成 · ${pass} · 截图已同步（可切交互 GLB）${envTxt}`
+            : `进行中 · ${pass} · 截图自动刷新${envTxt}`;
+        } else {
+          stillImg.hidden = true;
+          stillEmpty.hidden = false;
+          statusEl.textContent = `进行中 · ${pass} · 尚无 blender-preview.png，等 CLI 出图`;
+        }
+        window.__REVIEW_READY = true;
+        window.__IMG2_BLENDER_STILL = { pass, stillRel, complete };
+      }
+
+      if (pathsEl) {
+        const blendOk = build && build.blend;
+        pathsEl.innerHTML = blendOk
+          ? `本机打开：<code>exports/model.blend</code>（或导入 <code>exports/model.glb</code>）`
+          : `本机打开：用 Blender 导入 <code>exports/model.glb</code>（下次构建会同时写出 <code>model.blend</code>）`;
+      }
+
+      // Auto-switch to GLB only when pipeline complete and user didn't lock still via ?mode=still
+      if (complete && params.get('mode') !== 'still' && viewMode === 'still' && params.get('autoglb') === '1') {
+        setView('glb');
+      }
+    }
+
+    async function loadGlb() {
+      statusEl.textContent = 'loading exports/model.glb…';
+      setExplodeAmount(0);
+      explodeDisplay = 0;
+      explodeParts = [];
+      disposeAnimations();
+      clearMeasureHelpers();
+      measureBox = null;
+      modelScale = 1;
+      nativeCenter = null;
+      nativeSize = null;
+      scaleSizeDrive = null;
+      if (root) {
+        scene.remove(root);
+        root = null;
+      }
+      try {
+        const gltf = await loader.loadAsync(`./exports/model.glb?t=${Date.now()}`);
+        root = gltf.scene;
+        root.scale.setScalar(1);
+        root.position.set(0, 0, 0);
+        scene.add(root);
+        root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(root);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        nativeSize = size.clone();
+        nativeCenter = center.clone();
+        modelScale = 1;
+        controls.target.copy(center);
+        const radius = Math.max(size.x, size.y, size.z, 1);
+        camera.position.set(center.x + radius * 1.4, center.y + radius * 0.9, center.z + radius * 1.5);
+        applyOrbitLimits(radius, center);
+        rebuildMeasureHelpers(box);
+        collectExplodeParts(root);
+        setupAnimations(gltf);
+        const clipN = animActions.length;
+        const explodeHint =
+          explodeMode === 'floors' && explodeParts.length >= 2
+            ? ` · 可展开 ${explodeParts.filter((p) => /mass-floor-/i.test(p.obj?.name || '')).length || explodeParts.length} 层`
+            : explodeMode === 'equipment' && explodeParts.length >= 2
+              ? ` · 可爆炸 ${explodeParts.length} 件`
+              : '';
+        statusEl.textContent = `ready · GLB · ${size.x.toFixed(2)}×${size.y.toFixed(2)}×${size.z.toFixed(2)} · 中心(${center.x.toFixed(2)},${center.y.toFixed(2)},${center.z.toFixed(2)}) · 缩放×1 · ${lastPass || ''}${explodeHint}${
+          isEquipmentCase && clipN > 0 ? ` · 动画 ${clipN}` : ''
+        }`;
+        glbLoaded = true;
+        window.__REVIEW_READY = true;
+        window.__IMG2_BLENDER = {
+          root,
+          camera,
+          scene,
+          explodeParts,
+          animations: gltf.animations || [],
+          animMixer,
+          measureBox: measureBox?.clone?.() || null,
+          measureEnabled,
+          modelScale,
+          nativeSize: nativeSize.clone(),
+          nativeCenter: nativeCenter.clone(),
+          applyModelScale,
+        };
+        if (btnExportGlb) {
+          btnExportGlb.disabled = false;
+          btnExportGlb.title = '下载 exports/model.glb';
+        }
+        refreshScaleUi();
+        refreshExplodeButton();
+        refreshAnimButton();
+      } catch (err) {
+        statusEl.textContent = '尚无 GLB：请先跑 Blender · ' + (err?.message || err);
+        window.__REVIEW_ERROR = String(err?.message || err);
+        glbLoaded = false;
+        disposeAnimations();
+        clearMeasureHelpers();
+        measureBox = null;
+        nativeCenter = null;
+        nativeSize = null;
+        modelScale = 1;
+        refreshScaleUi();
+        refreshExplodeButton();
+        refreshAnimButton();
+        void refreshExportButton();
+      }
+    }
+
+    btnStill?.addEventListener('click', () => setView('still'));
+    btnGlb?.addEventListener('click', () => setView('glb'));
+    btnMeasure?.addEventListener('click', () => {
+      if (viewMode !== 'glb') return;
+      setMeasureEnabled(!measureEnabled);
+    });
+    scaleFactorInput?.addEventListener('input', onScaleFactorEdit);
+    scaleWInput?.addEventListener('input', () => onScaleSizeEdit('w'));
+    scaleHInput?.addEventListener('input', () => onScaleSizeEdit('h'));
+    scaleDInput?.addEventListener('input', () => onScaleSizeEdit('d'));
+    const applyScaleFromUi = (refit) => {
+      if (viewMode !== 'glb' || !root) return;
+      const s = resolveScaleFromInputs();
+      if (!(s > 0)) {
+        statusEl.textContent = '缩放参数无效：请输入 >0 的倍数或目标 W/H/D';
+        return;
+      }
+      applyModelScale(s, { refitCamera: !!refit });
+    };
+    btnScaleApply?.addEventListener('click', () => applyScaleFromUi(false));
+    btnScaleReset?.addEventListener('click', () => {
+      scaleSizeDrive = null;
+      if (scaleFactorInput) scaleFactorInput.value = '1';
+      onScaleFactorEdit();
+      applyModelScale(1, { refitCamera: true });
+    });
+    for (const el of [scaleFactorInput, scaleWInput, scaleHInput, scaleDInput]) {
+      el?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          applyScaleFromUi(false);
+        }
+      });
+    }
+    const onExplodeInput = () => {
+      if (!explodeRange || explodeRange.disabled) return;
+      if (animPlaying) setAnimPlaying(false);
+      const pct = Number(explodeRange.value) || 0;
+      if (explodeVal) explodeVal.textContent = `${Math.round(pct)}%`;
+      setExplodeAmount(pct / 100, { fromSlider: true });
+      explodeDisplay = explodeAmount;
+      applyExplodePose(explodeDisplay);
+    };
+    explodeRange?.addEventListener('input', onExplodeInput);
+    explodeRange?.addEventListener('change', onExplodeInput);
+    btnAnimPlay?.addEventListener('click', () => {
+      if (btnAnimPlay.disabled) return;
+      setAnimPlaying(!animPlaying);
+    });
+    animClipSelect?.addEventListener('change', () => {
+      if (animPlaying) setAnimPlaying(true);
+      else refreshAnimButton();
+    });
+    btnExportGlb?.addEventListener('click', () => void downloadGlb());
+    btnSubmitOpc?.addEventListener('click', () => void submitToOpc());
+    document.getElementById('btn-reload')?.addEventListener('click', () => {
+      if (viewMode === 'still') void refreshStill(true);
+      else void loadGlb();
+      void refreshExportButton();
+    });
+
+    addEventListener('resize', () => {
+      if (viewMode !== 'glb') return;
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      labelRenderer.setSize(innerWidth, innerHeight);
+    });
+
+    function tick() {
+      const dt = animClock.getDelta();
+      if (viewMode === 'glb') {
+        if (animMixer) animMixer.update(dt);
+        if (Math.abs(explodeDisplay - explodeAmount) > 0.0005) {
+          explodeDisplay += (explodeAmount - explodeDisplay) * 0.28;
+          if (Math.abs(explodeDisplay - explodeAmount) < 0.001) {
+            explodeDisplay = explodeAmount;
+          }
+          applyExplodePose(explodeDisplay);
+        }
+        controls.update();
+        renderer.render(scene, camera);
+        if (measureEnabled && measureGroup?.visible) {
+          labelRenderer.render(scene, camera);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+    tick();
+
+    // Incomplete pipeline: poll stills so parent iframe needn't remount.
+    void (async () => {
+      isEquipmentCase = await detectEquipmentCase();
+      isCadCase = await detectCadCase();
+      explodeMode = resolveExplodeMode();
+      refreshExplodeButton();
+      refreshAnimButton();
+      // Detect first so collectExplodeParts uses floors/equipment mode
+      setView(viewMode);
+    })();
+    void loadReferenceManifest();
+    void refreshStill(true);
+    void refreshExportButton();
+    setInterval(() => {
+      if (viewMode === 'still') void refreshStill(false);
+      void refreshExportButton();
+    }, 2000);
+
+    // Parent can postMessage to force refresh
+    addEventListener('message', (ev) => {
+      if (ev?.data?.type === 'img2-blender-refresh') {
+        if (viewMode === 'still') void refreshStill(true);
+        else void loadGlb();
+      }
+    });
+  </script>
+</body>
+</html>

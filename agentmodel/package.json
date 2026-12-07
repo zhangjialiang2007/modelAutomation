@@ -1,0 +1,18 @@
+{
+  "name": "agent",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @agent/web dev",
+    "build": "pnpm --filter @agent/web build",
+    "start": "pnpm --filter @agent/web start",
+    "typecheck": "pnpm -r typecheck",
+    "desktop:prepare": "node apps/desktop/scripts/prepare-resources.mjs",
+    "desktop:prepare:skip-runtime": "node apps/desktop/scripts/prepare-resources.mjs --skip-runtime",
+    "desktop:dev": "pnpm --filter @agent/desktop dev",
+    "desktop:dist": "pnpm desktop:prepare && pnpm --filter @agent/desktop dist"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@10.23.0"
+}

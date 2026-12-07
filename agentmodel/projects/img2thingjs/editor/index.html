@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <base href="/img2-editor/" />
+  <title>ThingJS 体块编辑器</title>
+  <style>
+    :root {
+      --bg: #0e1116;
+      --panel: #171b22;
+      --border: #2a3140;
+      --text: #e8eaed;
+      --muted: #8b93a7;
+      --accent: #5b9fd4;
+      --accent-hi: #7eb8e8;
+      --danger: #d96b6b;
+      --btn: #222833;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font: 13px/1.4 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      overflow: hidden;
+    }
+    #layout {
+      display: grid;
+      grid-template-columns: 56px 1fr 280px;
+      grid-template-rows: 44px 1fr;
+      height: 100%;
+    }
+    #topbar {
+      grid-column: 1 / -1;
+      display: flex; align-items: center; gap: 10px;
+      padding: 0 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    #topbar h1 {
+      margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .02em;
+    }
+    #status { color: var(--muted); margin-left: 8px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #rail {
+      display: flex; flex-direction: column; gap: 6px;
+      padding: 10px 8px;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+    }
+    #viewport-wrap {
+      position: relative;
+      min-width: 0; min-height: 0;
+      background: #14181f;
+    }
+    #div3d { position: absolute; inset: 0; }
+    #axis-gizmo-mount {
+      position: absolute; right: 10px; top: 10px; z-index: 6;
+      pointer-events: none;
+    }
+    #axis-gizmo-mount .axis-gizmo {
+      position: relative; right: auto; top: auto;
+      width: 96px; height: 96px;
+      pointer-events: auto;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, .42);
+      border: 1px solid rgba(255,255,255,.14);
+      box-sizing: border-box;
+    }
+    #axis-gizmo-mount .axis-gizmo canvas {
+      width: 100%; height: 100%; display: block;
+      border-radius: 9px;
+    }
+    #axis-gizmo-mount .axis-gizmo-tip {
+      display: none;
+      position: absolute; left: 50%; bottom: -22px;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      padding: 2px 8px;
+      border-radius: 3px;
+      background: rgba(0,0,0,.75);
+      color: #eee;
+      font: 11px/1.3 "Segoe UI", "PingFang SC", sans-serif;
+      pointer-events: none;
+    }
+    #axis-gizmo-mount .axis-gizmo-tip.visible { display: block; }
+    .xform-gizmo-overlay {
+      position: absolute; inset: 0; z-index: 5;
+      pointer-events: none;
+    }
+    .xform-gizmo-overlay canvas {
+      touch-action: none;
+    }
+    #sidebar {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 12px;
+      overflow: auto;
+    }
+    button, label.file-btn {
+      appearance: none; border: 1px solid var(--border);
+      background: var(--btn); color: var(--text);
+      border-radius: 6px; padding: 7px 10px;
+      cursor: pointer; font: inherit;
+    }
+    button:hover, label.file-btn:hover { border-color: var(--accent); color: #fff; }
+    button.active {
+      background: #243246; border-color: var(--accent); color: var(--accent-hi);
+    }
+    button.danger:hover { border-color: var(--danger); color: #ffc9c9; }
+    .rail-btn {
+      width: 40px; height: 40px; padding: 0;
+      display: grid; place-items: center;
+      font-size: 11px; line-height: 1.1; text-align: center;
+    }
+    .rail-btn svg { width: 22px; height: 22px; display: block; }
+    .rail-btn.active {
+      background: #3d6ea8;
+      border-color: #5b9fd4;
+      color: #fff;
+    }
+    .rail-sep {
+      height: 1px; margin: 6px 4px;
+      background: var(--border);
+    }
+    .top-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .top-actions input[type=file] { display: none; }
+    h2 {
+      margin: 0 0 10px; font-size: 12px; color: var(--muted);
+      text-transform: uppercase; letter-spacing: .06em; font-weight: 600;
+    }
+    .row {
+      display: grid; grid-template-columns: 64px 1fr; gap: 6px;
+      align-items: center; margin-bottom: 8px;
+    }
+    .row label { color: var(--muted); }
+    .row input[type=number], .row input[type=text], .row input[type=color] {
+      width: 100%; background: #0f1319; border: 1px solid var(--border);
+      color: var(--text); border-radius: 5px; padding: 6px 8px; font: inherit;
+    }
+    .row input[type=color] { height: 32px; padding: 2px; }
+    .meta { margin-bottom: 12px; color: var(--muted); font-size: 12px; }
+    .meta b { color: var(--text); font-weight: 600; }
+    #props.disabled { opacity: .45; pointer-events: none; }
+    .hint {
+      margin-top: 14px; padding-top: 12px;
+      border-top: 1px solid var(--border);
+      color: var(--muted); font-size: 11px; line-height: 1.5;
+    }
+    .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+    .actions button { flex: 1; min-width: 64px; }
+    #btn-next {
+      background: #2d5a3d; border-color: #4caf70; color: #e8ffe8; font-weight: 600;
+    }
+    #btn-next:hover { background: #3a7a50; }
+    #handoff-open {
+      background: #2d5a3d; border-color: #4caf70; color: #e8ffe8; font-weight: 600;
+    }
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; z-index: 50;
+      background: rgba(0,0,0,.55); align-items: center; justify-content: center;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(520px, 92vw); background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px 18px; color: var(--text);
+      box-shadow: 0 12px 40px rgba(0,0,0,.45);
+    }
+    .modal h3 { margin: 0 0 10px; font-size: 15px; }
+    .modal .row { margin-bottom: 10px; }
+    .modal textarea {
+      width: 100%; min-height: 160px; background: #0f1319; border: 1px solid var(--border);
+      color: var(--text); border-radius: 6px; padding: 8px; font: 11px/1.4 Consolas, monospace;
+    }
+    .modal .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+    .modal .ref-block { margin-bottom: 10px; }
+    .modal .ref-block > label { display: block; color: var(--muted); margin-bottom: 6px; }
+    .modal .ref-list {
+      margin: 8px 0 0; padding: 0; list-style: none;
+      max-height: 180px; overflow: auto;
+      border: 1px solid var(--border); border-radius: 6px; background: #0f1319;
+    }
+    .modal .ref-list:empty { display: none; }
+    .modal .ref-list li {
+      display: grid; grid-template-columns: 22px 48px 1fr 110px; gap: 8px;
+      align-items: center; padding: 6px 8px;
+      border-bottom: 1px solid var(--border); font-size: 12px;
+    }
+    .modal .ref-list li:last-child { border-bottom: 0; }
+    .modal .ref-list .idx { color: var(--muted); text-align: center; }
+    .modal .ref-list .thumb {
+      width: 48px; height: 36px; object-fit: cover; border-radius: 4px;
+      background: #1a2030; border: 1px solid var(--border);
+    }
+    .modal .ref-list .name {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .modal .ref-list .name .badge {
+      display: inline-block; margin-left: 6px; padding: 0 5px;
+      border-radius: 3px; font-size: 10px; background: #243246; color: var(--accent-hi);
+    }
+    .modal .ref-list select {
+      width: 100%; background: #171b22; border: 1px solid var(--border);
+      color: var(--text); border-radius: 4px; padding: 4px 6px; font: inherit;
+    }
+    .modal .ref-hint { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
+    .edit-bar {
+      display: none; gap: 6px; margin-top: 10px; flex-wrap: wrap;
+      padding-top: 10px; border-top: 1px solid var(--border);
+    }
+    .edit-bar.visible { display: flex; }
+    .edit-bar button.active {
+      background: #3d6ea8; border-color: #5b9fd4; color: #fff;
+    }
+    body.edit-mode #props .object-xform { opacity: .4; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="layout">
+    <header id="topbar">
+      <h1>ThingJS 体块编辑器</h1>
+      <span id="status">加载中…</span>
+      <div class="top-actions">
+        <button type="button" id="btn-save" title="保存到服务器 scenes/latest.json">保存</button>
+        <button type="button" id="btn-load">加载</button>
+        <label class="file-btn">导入 JSON<input type="file" id="btn-import-json" accept="application/json,.json" /></label>
+        <button type="button" id="btn-export-json">导出 JSON</button>
+        <button type="button" id="btn-export-glb">导出 GLB</button>
+        <button type="button" id="btn-next" title="体块完成 → 交接给 img2thingjs（结构/造型/材质）">下一步 · 接入 img2thingjs</button>
+      </div>
+    </header>
+
+    <nav id="rail" aria-label="工具">
+      <button type="button" class="rail-btn active" data-mode="translate" title="移动 (G)" aria-label="移动">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2v20M2 12h20"/>
+          <path d="M12 2l-2.2 2.5M12 2l2.2 2.5M12 22l-2.2-2.5M12 22l2.2-2.5M2 12l2.5-2.2M2 12l2.5 2.2M22 12l-2.5-2.2M22 12l-2.5 2.2"/>
+        </svg>
+      </button>
+      <button type="button" class="rail-btn" data-mode="rotate" title="旋转 (R)" aria-label="旋转">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.5 10.5a7.5 7.5 0 0114.2-3.2"/>
+          <path d="M19.5 13.5a7.5 7.5 0 01-14.2 3.2"/>
+          <path d="M18.2 4.8l.6 3.4-3.3-.9"/>
+          <path d="M5.8 19.2l-.6-3.4 3.3.9"/>
+          <rect x="10.2" y="10.2" width="3.6" height="3.6" transform="rotate(45 12 12)" fill="currentColor" stroke="none"/>
+        </svg>
+      </button>
+      <button type="button" class="rail-btn" data-mode="scale" title="缩放 (S)" aria-label="缩放">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="12" width="8" height="8" fill="currentColor" stroke="none" opacity=".95"/>
+          <rect x="8" y="4" width="12" height="12"/>
+          <path d="M11 13l6-6M17 7v3.2M17 7h-3.2"/>
+        </svg>
+      </button>
+      <div class="rail-sep" role="separator"></div>
+      <button type="button" class="rail-btn" data-mode="box" title="放置立方体">立方</button>
+      <button type="button" class="rail-btn" data-mode="cylinder" title="放置圆柱">圆柱</button>
+      <button type="button" class="rail-btn" data-mode="draw" title="地面点轮廓后拉升">轮廓</button>
+    </nav>
+
+    <div id="viewport-wrap">
+      <div id="div3d"></div>
+      <div id="axis-gizmo-mount" aria-hidden="false"></div>
+    </div>
+
+    <aside id="sidebar">
+      <h2>属性</h2>
+      <div class="meta">类型 <b id="prop-type">—</b> · <span id="prop-id">—</span></div>
+      <div id="props" class="disabled">
+        <div id="fields-box">
+          <div class="row"><label>宽 W</label><input id="prop-w" type="number" step="0.1" /></div>
+          <div class="row"><label>高 H</label><input id="prop-h" type="number" step="0.1" /></div>
+          <div class="row"><label>深 D</label><input id="prop-d" type="number" step="0.1" /></div>
+        </div>
+        <div id="fields-cyl" hidden>
+          <div class="row"><label>半径</label><input id="prop-radius" type="number" step="0.1" /></div>
+          <div class="row"><label>高度</label><input id="prop-cyl-h" type="number" step="0.1" /></div>
+        </div>
+        <div id="fields-ext" hidden>
+          <div class="row"><label>高度</label><input id="prop-ext-h" type="number" step="0.1" /></div>
+        </div>
+        <div class="row"><label>X</label><input id="prop-cx" type="number" step="0.1" /></div>
+        <div class="row"><label>Y</label><input id="prop-cy" type="number" step="0.1" /></div>
+        <div class="row"><label>Z</label><input id="prop-cz" type="number" step="0.1" /></div>
+        <div class="row"><label>Yaw°</label><input id="prop-yaw" type="number" step="1" /></div>
+        <div class="row"><label>颜色</label><input id="prop-color" type="color" value="#F2F2F0" /></div>
+        <div class="actions">
+          <button type="button" id="btn-edit-mode" title="Tab">进入编辑</button>
+          <button type="button" id="btn-apply">应用</button>
+          <button type="button" id="btn-delete" class="danger">删除</button>
+        </div>
+        <div class="edit-bar" id="edit-bar">
+          <button type="button" data-edit-sel="vert" title="1">顶点</button>
+          <button type="button" data-edit-sel="edge" title="2">边</button>
+          <button type="button" data-edit-sel="face" class="active" title="3">面</button>
+          <button type="button" id="btn-edit-exit">退出编辑</button>
+        </div>
+      </div>
+      <div class="hint">
+        <div>选中后点「进入编辑」或 Tab · 1/2/3 切换点/线/面</div>
+        <div>编辑模式：拖拽高亮的点、边、面（对面沿法线拉伸）</div>
+        <div>G 移动 · R 旋转 · S 缩放 · 拖拽轴向手柄</div>
+        <div>方向键平移 · PageUp/Down 升降 · Shift 精细 / 旋转吸附</div>
+        <div>轮廓：左键加点 · Enter / 双击完成 · Esc 取消</div>
+        <div>Delete 删除选中</div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="modal-backdrop" id="handoff-modal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-labelledby="handoff-title">
+      <h3 id="handoff-title">下一步 · 接入 img2thingjs</h3>
+      <p id="handoff-desc" style="margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.45">
+        体块将冻结并写入 <code>workspace/&lt;case&gt;</code>。Cursor Agent 从
+        <b>structural-pass</b> 开始做结构 → 造型 → 材质（跳过体块阶段）。
+      </p>
+      <div class="row" id="handoff-case-row"><label>个案名</label><input id="handoff-case" type="text" placeholder="my-building-20260904" /></div>
+      <div class="ref-block" id="handoff-ref-block">
+        <label>参考图（可多选；立面/效果图，Step B+ 权威）</label>
+        <input id="handoff-ref" type="file" accept="image/*" multiple />
+        <ul class="ref-list" id="handoff-ref-list" aria-live="polite"></ul>
+        <p class="ref-hint">必须点「生成交接」后才会写入 workspace。第一张为主参考 <code>reference.png</code>（会自动把 front 提前）；其余写入 <code>references/</code>。文件名含 front/back/left/right 时会自动标视角。</p>
+      </div>
+      <div class="row" id="handoff-locked-summary" hidden style="margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.04);font-size:12px;line-height:1.5;color:var(--muted)">
+        <div>个案：<code id="handoff-locked-case-label"></code>（项目管理已锁定）</div>
+        <div id="handoff-locked-ref-label">将沿用项目已有参考图，无需再传。</div>
+      </div>
+      <div class="row" id="handoff-force-row" style="display:flex;align-items:center;gap:8px">
+        <input id="handoff-force" type="checkbox" />
+        <label for="handoff-force" style="margin:0">覆盖已有同名 workspace</label>
+      </div>
+      <div class="row" style="display:flex;align-items:center;gap:8px">
+        <input id="handoff-auto-open" type="checkbox" checked />
+        <label for="handoff-auto-open" style="margin:0">交接后自动进入工作流页</label>
+      </div>
+      <div id="handoff-result" hidden>
+        <label>发给 Cursor 的接续提示（已复制可再选）</label>
+        <textarea id="handoff-prompt" readonly></textarea>
+        <p class="ref-hint" id="handoff-preview-hint" hidden></p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="handoff-cancel">取消</button>
+        <button type="button" id="handoff-copy" hidden>复制提示词</button>
+        <button type="button" id="handoff-open" hidden>进入工作流</button>
+        <button type="button" id="handoff-run">生成交接</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/img2-editor/vendor/thing.auth.umd.min.js"></script>
+  <script type="module">
+    import { bootEditor } from '/img2-editor/src/main.js';
+    bootEditor().catch((err) => {
+      console.error(err);
+      const el = document.getElementById('status');
+      if (el) el.textContent = '启动失败：' + (err?.message || err);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+---
+description: 造型阶段禁止默认层间横条（groove/cornice/sill/band）
+alwaysApply: true
+---
+
+# 禁止默认层间横条（硬）
+
+用户明确：塔身装饰性水平横条鸡肋，**不要再添加**。
+
+## 禁止（form-refinement 默认包）
+
+- `relief-tower-groove*` / `groove-tower-*`
+- `relief-tower-cornice` / `relief-tower-sill`
+- `relief-*-band`（如 `relief-crown-band`）等配方化水平细条
+
+层间分缝、窗台线 → **material-pass 贴图**表达。
+
+## 允许
+
+- 参考图有**清晰可量真体量**的压顶/勒脚/雨棚（不是细线）→ 用 `mass-*` / `cue-*`，勿铺满塔身细条
+- 竖向端肋 `relief-*-end-lip`、柱、雨棚、真凹进 podium inset 仍可按参考做
+
+## 口令
+
+**造型不加默认横条；细横线用贴图。**

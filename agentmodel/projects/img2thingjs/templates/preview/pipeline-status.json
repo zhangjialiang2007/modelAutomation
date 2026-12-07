@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "factoryRevision": 0,
+  "passOrder": [
+    "blockout",
+    "structural-pass",
+    "form-refinement",
+    "material-pass",
+    "surface-pass",
+    "lighting-pass",
+    "interaction-pass",
+    "optimization-pass"
+  ],
+  "currentPass": "blockout",
+  "completedPasses": [],
+  "lastCompletedPass": "",
+  "previewPass": "blockout",
+  "cameraLocked": true,
+  "note": "Updated by scripts/write_pipeline_status.py / orchestrate_passes sync. Preview polls this file and auto-refreshes."
+}

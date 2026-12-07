@@ -1,0 +1,55 @@
+# img2blender · 几何语义 + 双 Agent（硬 · 通用）
+
+只约束 **Blender / img2blender** 案；不动 img2thingjs factory。
+
+## 口令
+
+**像不像 = Shell 轮廓 + Void 真洞 + Fitout 填充 + Zone 分区材质。**  
+**Boolean 次数 / 贴图分辨率 ≠ 还原度。**  
+**硬门禁过 ≠ 放行；体块/结构/造型/材质须 `review_img2blender_stage` → `stage-review-*.json` pass 才进下一档。**  
+**写后必验：改 build_scene 后未验收禁止连写；验收失败只许一刀 patch 再复验；同稿连续失败≥2 禁止空 review（须先改几何）。**  
+**写后细核硬拒：void 体积完整性（细核/碎段/叠刀）未过 → 禁止 review，须减凹深或改 displace 再写。**  
+**验收多角度粗看：大致像不像 + 有无特别大的错误；不抠次要细部；禁止只看正面。**  
+**体块验收：外包络 + 俯视平面家族；结构验收：真凹 + 主母题组织方式与参考同类（对照归纳）+ 主量连通；禁止仅因各向有凹/开口就过。**  
+**结构原语（通用）：连续带→插边推面；局部洞→Boolean；整层退台→分段/缩进；中庭→一次贯通。碎稿整段重捏，禁止叠布尔。**  
+**Bevel：只禁 mass-* 全局倒角；detail/facade/cue 轻倒角允许，禁止误判拽回结构。**  
+**阶段冻结：SCULPT_PASS≥造型后冻结结构/体块验收；脚本 mtime 漂移不得重开；仅 mass 倒角或细核/碎段可回退。**  
+**Void 先于 Fitout：结构只修主空轮廓与连通；口内后退墙/楼板/栏杆/加厚留给造型；禁止口不对就往洞里填。**  
+**造型分批：FORM_SUBSTAGE=fitout→ring→accent（可 ACCENT_SKIP）；Fitout 批禁 dense 窗框；环楼控 range 预算；子阶段未齐禁进材质。**  
+**造型 Fitout：fitout-brief 含 apertureSeal + glassPlacement；surface=外皮/构架下可 flush；recess_lip 才内缩；斜撑/幕墙禁深推进；结构已放行禁止打回。**  
+**主空策略：结构须声明 VOID_ORGANIZATION + VOID_PRIMITIVE；选错原语会空转；失败≥2 强制换刀整段重捏。**  
+**位移塑形：place_band_knots 只在关键折点插环再推拉；禁止均匀 densify 堆废点；禁止只动角点。**  
+**结构放行：Vision 过关不够；须 void-brief 参数家族对齐（含 bandHeightsNorm 高程落点）+ 组织刀法一致 + 截面探针 + 主空网格完整性（禁破面/非流形/细长碎面）；continuous_band 须 full_perimeter；带数对位置不对也不过；正常 pass confidence≥0.9。**  
+**结构/造型兜底：连续失败≥4 次 → 最高相似度方案放行进下一档（造型：口内/封皮 craft 未做仍硬拦；环楼/点缀未齐可软过）。造型连败≥2 且视觉无口内 → 可自动降级 fitout-brief；fitout-mismatch 禁止先补环楼。**  
+**禁止跳档：造型未 pass 不得写 material；强制推进不得在结构/造型 pending 时催材质。**  
+**核心：验收前必须有多角度模型图（orbit front/rear/right）；不是靠「缺背面就放行」。**  
+**单图：AI 必须推理背面并在当前阶段还原；正面有戏背面空 = 大错。**  
+**阶段：体块必选；结构/造型/材质按 `pipeline-stages.json` 启用，未启用档跳过。**  
+**空转/CLI超时/材质 hung=0：提前 `unstick_img2blender_case`，按 fixPlan 最短 patch；勿空转 inspect。**
+
+## 阶段验收 Agent
+
+1. 体块 / 结构 / 造型 / 材质硬门禁绿灯后必须 vision 粗验。  
+2. **多角度（硬）**：先 `ensureStageReviewOrbitRenders` 生成 `review-front/rear/right.png` + 俯视 `review-top.png` + 转角补充；无 front/rear 禁止验收。  
+3. 有多向参考则对照参考；**单图则正面按图、背面必须已按推理还原**（看 model-rear）。  
+4. 标准：大致像参考、无大错；「正面有主母题、背面光秃」算大错；次要细部不全不 fail。  
+4b. **体块**：立面外包络 + 俯视平面家族（一字/L/U/围合/蛇形、内院空隙）；窗洞/Boolean 不 fail；fix 只改 mass 平面分段/W·D·H/栋数。  
+4c. **结构**：真凹/开口 + 组织方式同类 + **void-brief 参数家族同类**（bandCount/bandHeightsNorm/depthClass/wrapExtent/pitchFamily）+ 主量连通；禁止仅因各向有凹/开口、「方向对」或「带数对但高程错」就 pass；截面探针冲突则 fail；口内填充不全不 fail；fail 按原语只修主空轮廓。  
+4d. **造型**：先 Fitout→环楼→点缀；**fitout-brief**（`glassPlacement`）；surface 可 flush、深推进 fail；recess_lip 才内缩；子阶段未齐 fail；结构放行后只修 form。  
+5. 产物：`reviews/stage-review-{stage}.json`（pass/fail + issues/fix + fingerprint）。  
+6. 脚本或网格一变 → fingerprint 作废 → 须重验。  
+7. 强制推进在 `needsStageReview` 时只催 `review_img2blender_stage`，禁止空 write 跳档。  
+8. **写后验收锁**：未验收 / 纠正后未复验 → 拒写；验收未过禁止整文件重写。
+
+## 死循环排障 Agent
+
+5. 同 hint 空转 / 催办耗尽前注入 `unstick_img2blender_case`。  
+6. 产物：`reviews/unstick-diagnosis.json`（rootCause + fixPlan）。跨档可重入（结构排障过 ≠ 材质 CLI 挂了不再管）。  
+6b. 材质机械挂图（通用）：`assets≥2` 且（缺 `load_image_mat(bpy,…)` / kwargs 叠段 / hung=0+Cycles）→ **自动写入标准挂图到全部 mass-*** 并删 render，不只写 fixPlan。  
+6c. **form_fitout_quality**：结构已放行时只修内缩壳/整齐口内；**禁止打回 structural**。  
+7. **禁止**弱化硬门禁、伪造过关 JSON。  
+8. 同一卡住 fingerprint 只排障一次；档位/CLI 失败类变了可再介入；仍不推进则停机并带诊断摘要。
+
+## 与局改
+
+自动连跑关 / 局改时：允许改点名部位；禁止整案重拆外包络（除非用户点名）。

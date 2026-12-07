@@ -1,0 +1,12 @@
+# NOTICE
+
+This project adapts the staged reconstruction pipeline concept and many `forge/` /
+`grimoire/` scripts from **img2threejs** (Apache License 2.0).
+
+- Upstream: https://github.com/img2threejs/img2threejs
+- Engineering collaboration patterns and architecture redlines adapted from
+  优锘 OpenSpec / ThingJS frontend practices.
+
+The file `templates/preview/vendor/thing.auth.umd.min.js` is the ThingJS runtime
+binary used for local preview only. Redistribution and production use are subject
+to优锘 / ThingJS license terms — do not treat it as Apache-2.0 content.

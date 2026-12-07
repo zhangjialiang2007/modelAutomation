@@ -1,0 +1,32 @@
+{
+  "boxes": 2,
+  "weak": true,
+  "wing": {
+    "asymmetric": false,
+    "leftH": null,
+    "rightH": null,
+    "leftW": null,
+    "rightW": null,
+    "relH": null,
+    "relW": null,
+    "reason": null
+  },
+  "blockoutTodo": true,
+  "blockoutWeak": true,
+  "likenessOk": true,
+  "likenessReasons": [],
+  "wingAsym": false,
+  "wingReason": null,
+  "needsStructural": true,
+  "sculptPass": "structural-pass",
+  "previewPass": "blockout",
+  "shaftRecessRatio": 0,
+  "structuralPartsMatchOk": false,
+  "structuralPartsReasons": [
+    "凹进不足: ratio≈0.0% < 15%（仅清单要求时）"
+  ],
+  "hasParts": true,
+  "formTodo": true,
+  "materialTodo": true,
+  "hasMassDecomposition": true
+}

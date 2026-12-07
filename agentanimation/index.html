@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Animation Studio</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">GLTF / GLB · 自然语言驱动</p>
+          <h1>Agent Animation Studio</h1>
+        </div>
+        <div class="status-pill" id="backendStatus">后端未连接 · 使用本地解析</div>
+      </header>
+
+      <main class="layout">
+        <section class="viewport-card">
+          <div id="viewport" class="viewport"></div>
+          <div class="viewport-overlay" id="viewportHint">
+            <strong>载入一个模型开始</strong>
+            <span>支持 .glb 或资源内嵌的 .gltf</span>
+          </div>
+          <div class="viewport-actions">
+            <button id="pauseBtn" class="ghost" type="button" disabled>暂停</button>
+            <button id="resumeBtn" class="ghost" type="button" disabled>继续</button>
+            <button id="resetBtn" class="ghost" type="button" disabled>复位</button>
+          </div>
+        </section>
+
+        <aside class="sidebar">
+          <section class="panel">
+            <div class="panel-heading">
+              <h2>1. 载入模型</h2>
+              <span id="modelState" class="badge">等待文件</span>
+            </div>
+            <label class="drop-zone" id="dropZone" for="fileInput">
+              <input
+                id="fileInput"
+                type="file"
+                accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                hidden
+              />
+              <span class="drop-title">拖放模型到这里</span>
+              <span class="drop-subtitle">或点击选择文件</span>
+            </label>
+            <p class="hint">.glb 最稳妥；.gltf 若有外部贴图或 .bin，请先打包为单文件。</p>
+          </section>
+
+          <section class="panel">
+            <div class="panel-heading">
+              <h2>2. 描述动作</h2>
+              <span class="badge accent">自然语言</span>
+            </div>
+            <form id="promptForm" class="prompt-form">
+              <textarea
+                id="promptInput"
+                rows="4"
+                placeholder="例如：挥手 3 秒，慢一点，循环"
+                disabled
+              ></textarea>
+              <div class="examples" id="examples">
+                <button type="button" data-prompt="挥手 3 秒，慢一点，循环">挥手</button>
+                <button type="button" data-prompt="向前走 5 秒，快一点">行走</button>
+                <button type="button" data-prompt="原地跳 2 次">跳跃</button>
+                <button type="button" data-prompt="转身一圈">转身</button>
+                <button type="button" data-prompt="停止动画">停止</button>
+              </div>
+              <button id="generateBtn" class="primary" type="submit" disabled>生成动画</button>
+            </form>
+          </section>
+
+          <section class="panel">
+            <div class="panel-heading">
+              <h2>模型信息</h2>
+              <span id="boneCount" class="badge">0 骨骼</span>
+            </div>
+            <div class="info-grid">
+              <div><span>文件</span><strong id="modelName">—</strong></div>
+              <div><span>内置动画</span><strong id="clipCount">0</strong></div>
+              <div><span>当前动作</span><strong id="currentAction">—</strong></div>
+            </div>
+            <details>
+              <summary>骨骼列表</summary>
+              <ul id="boneList" class="bone-list"><li>载入后显示</li></ul>
+            </details>
+          </section>
+
+          <p id="statusText" class="status-text" role="status">等待载入模型</p>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

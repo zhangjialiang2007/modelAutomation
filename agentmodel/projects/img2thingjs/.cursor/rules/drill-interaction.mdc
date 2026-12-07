@@ -1,0 +1,26 @@
+---
+description: ThingJS 楼层下钻交互红线：左右键双击分离、禁止误进入、返回后抑制
+globs: "**/drillController.js,**/preview.html,workspace/**/src/*drill*"
+alwaysApply: false
+---
+
+# Drill interaction redlines
+
+When implementing or editing building floor/room/rack drill-down previews:
+
+1. Read and follow `grimoire/feedback/drill_interaction.md`.
+2. **After exterior likeness:** ask whether the user wants drill UX, plus **floor count** and **rooms per floor** — do not invent counts or carve the facade into floor shells.
+3. Keep **`exterior-shell`** vs **`drill-floors`** separate; building overview shows exterior only.
+4. **Never** use `app.on('dblclick')` (any casing) for enter/back navigation.
+5. Use DOM double-tap timers: prefer document-capture left `click` + right `pointerup`; canvas `pointerdown` left/right is OK if Orbit does not steal events.
+6. Swallow native `dblclick` + `contextmenu` on the viewport.
+7. After right-button activity or `onBack`, set `suppressEnterUntil ≥ now+700ms` and ignore enter while active.
+8. Building level + right double-tap = no-op.
+9. Hover: emissive only; floor level highlights `roomFloor` only; honor `skipHighlight`.
+10. Ship toolbar **进入楼层** fallback calling the same enter/back path.
+
+Regression symptoms to avoid:
+
+- Building right-double enters exploded
+- Exploded right-double flashes building then returns to exploded
+- Exterior replaced by open-top floor shells / interiors leaking in building overview

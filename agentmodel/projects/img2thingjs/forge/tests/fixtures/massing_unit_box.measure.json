@@ -1,0 +1,40 @@
+{
+  "schema": "img2thingjs.glb-massing-measure.v1",
+  "source": "E:/img2thingjs/img2thingjs - 副本/forge/tests/fixtures/massing_unit_box.glb",
+  "bytes": 692,
+  "meshCount": 1,
+  "nodeCount": 1,
+  "vertexSampleCount": 8,
+  "aabb": {
+    "min": [
+      -1.0,
+      0.0,
+      -1.5
+    ],
+    "max": [
+      1.0,
+      4.0,
+      1.5
+    ],
+    "size": [
+      2.0,
+      4.0,
+      3.0
+    ],
+    "center": [
+      0.0,
+      2.0,
+      0.0
+    ],
+    "axisHint": "size = [X width, Y height, Z depth] assuming Y-up"
+  },
+  "extHints": {
+    "mainW": 2.0,
+    "mainH": 4.0,
+    "mainD": 3.0,
+    "towerCx": 0.0,
+    "towerCz": 0.0,
+    "note": "GLB AABB prior only — write proportionContract from reference.png; use these as EXT starting hints; split annex from clay silhouette on the ref"
+  },
+  "authority": "reference.png wins on conflict; GLB is massing prior only"
+}

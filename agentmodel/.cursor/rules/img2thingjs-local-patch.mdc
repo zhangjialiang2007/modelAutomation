@@ -1,0 +1,40 @@
+---
+description: 关闭自动连跑或局部修改时，禁止按完整 structural 配方推倒重做；只 inset/改指定部位。
+globs: workspace/**/src/createThingModel.js,**/structural-parts.json,skills/img2thingjs/**,.cursor/skills/img2thingjs/**
+alwaysApply: true
+---
+
+# 自动连跑关 / 局部修改（硬）
+
+当 UI「自动连跑」为关，或用户消息含 `[IMG2_AUTO_PIPELINE_OFF]` / `[IMG2_LOCAL_PATCH]` / 「内凹、只改、局部、这个位置、红框」等局改意图时：
+
+## 必须
+
+1. **只改用户点名的部位**（例如基座 ±Z 内凹、删 cue-pilotis*）：在现有 `createThingModel.js` 上 **真 inset / 删指定行**。
+2. **先 read 磁盘上的当前文件**再小改 write；禁止凭记忆/对话里旧坏稿整文件重写。
+3. **保留**已有 `mass-tower-shaft` / `mass-pavilion*` 与编辑器 **EXT 外包络**（除非用户明确说拆主楼）。
+4. 用户说「内凹 / 凹进 / 柱廊虚空」= **允许改点名的 `mass-podium*` 的 depth / position**（真缩进）；柱子落在悬挑虚空里。
+5. 改完 **一次 write** 后停止；等用户再说下一步。
+6. 用户说「删柱/删 soffit」= **只删那些节点相关行**；主楼矮楼轮廓不变。
+
+## 禁止
+
+1. 调用 `continue_img2thingjs_case` 拉整段 mandatory（structural→form→material）。
+2. 重新 `derive_img2thingjs_structural_parts`（除非用户明确说「清单错了 / 重做清单」）。
+3. 按完整 structural 配方推倒重写：另造翼楼薄片、透明空壳、整段重拆 mass、无关 cue 加戏。
+4. **禁止用深色贴面盒冒充内凹**（如 `mass-*-recess` 嵌在墙面/塔身中段）；内凹 ≠ 另贴一块。
+5. 把「内凹一点」扩成「柱廊 + soffit + 多层 podium 全套」除非用户点名要柱/雨棚。
+6. 删除或掏空清单已要求的主量（`mass-tower-shaft`、`mass-pavilion*` 等）只留半截基座。
+7. 为「过门禁 / 过 capture」擅自加戏或整案重拆（局改不跑连跑截图推进）。
+8. 把「禁止动 mass-*」理解成「连 podium 尺寸也不能改」——**点名内凹时必须改 podium D/position**。
+
+## 用户侧口令（建议复制）
+
+```
+自动连跑：关。只改：基座 -Z 真内凹（改 mass-podium-base 的 D/position）+ 虚空内圆柱。
+禁止贴 recess 假盒子；禁止 rewrite 整文件；禁止加翼楼/透明壳；禁止动 shaft/pavilion/EXT。
+```
+
+## 口令
+
+**关连跑 = 局改；局改 = 真 inset（可改点名 podium）/删指定行，不重拆、不贴假凹进。**
