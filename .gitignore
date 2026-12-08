@@ -37,7 +37,3 @@ logs/
 .DS_Store
 Thumbs.db
 
-# ThingJS 运行时为第三方二进制，受优锘许可约束，不纳入仓库。
-# 本地预览请按 agentmodel/projects/img2thingjs/NOTICE 自行获取并放置。
-agentmodel/projects/img2thingjs/vendor/thing.auth.umd.min.js
-agentmodel/projects/img2thingjs/templates/preview/vendor/thing.auth.umd.min.js
