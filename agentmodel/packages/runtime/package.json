@@ -13,14 +13,19 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "benchmark:skeleton": "tsx scripts/benchmark-skeleton.mjs"
   },
   "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
     "openai": "^4.104.0",
     "yaml": "^2.8.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.21",
-    "typescript": "^5.8.3"
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
   }
 }

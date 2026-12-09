@@ -234,13 +234,6 @@ textarea:disabled {
   cursor: not-allowed;
 }
 
-.examples {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.examples button,
 .ghost {
   padding: 6px 10px;
   border: 1px solid var(--border);
@@ -252,7 +245,6 @@ textarea:disabled {
   transition: border-color 0.2s ease, color 0.2s ease;
 }
 
-.examples button:hover,
 .ghost:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
@@ -329,6 +321,78 @@ summary {
 
 .status-text[data-error='true'] {
   color: var(--danger);
+}
+
+.progress-wrap {
+  margin-top: 14px;
+}
+
+.progress-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transition: width 0.18s ease;
+}
+
+.tuning-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.action-row {
+  display: flex;
+  gap: 8px;
+}
+
+.tab-bar {
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.tab {
+  flex: 1;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgba(2, 6, 23, 0.35);
+}
+
+.step-panel[hidden] {
+  display: none;
 }
 
 @media (max-width: 980px) {

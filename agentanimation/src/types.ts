@@ -1,17 +1,140 @@
 export type AnimationAction = 'wave' | 'walk' | 'run' | 'jump' | 'turn' | 'idle' | 'stop';
 
+/** skeleton：驱动蒙皮骨骼；transform：驱动模型根节点的位移/旋转/缩放。 */
+export type AnimationMode = 'skeleton' | 'transform';
+
 export interface AnimationPlan {
   action: AnimationAction;
+  mode: AnimationMode;
   duration: number;
   loop: boolean;
   speed: number;
   boneKeywords: string[];
+  /** 生成该动画计划时依据的骨架结构版本。 */
+  structureVersion?: number;
   message?: string;
   source?: 'local' | 'remote';
+}
+
+export type SkeletonRole =
+  | 'hips'
+  | 'spine'
+  | 'leftArm'
+  | 'rightArm'
+  | 'leftLeg'
+  | 'rightLeg'
+  | 'head';
+
+/** 骨骼摘要：骨架结构对外暴露的最小信息。 */
+export interface SkeletonBoneSummary {
+  name: string;
+  role: SkeletonRole;
+  parent: string | null;
+  restPosition: [number, number, number];
+  restQuaternion: [number, number, number, number];
+}
+
+/** 第一步产出的骨架结构摘要，作为第二步的唯一结构输入。 */
+export interface SkeletonStructure {
+  version: number;
+  roles: SkeletonRole[];
+  bones: SkeletonBoneSummary[];
+  skinnedMeshes: string[];
+  createdBy: 'model' | 'auto';
+  preferredArm: 'auto' | 'left' | 'right';
+  /** 累计的手臂位置偏移（相对首次构建，单位为模型尺度比例）。 */
+  armOffset: [number, number];
+  message: string;
+}
+
+/** 第一步后端返回的骨架构建计划；实际骨骼创建仍在浏览器完成。 */
+export interface SkeletonPlan {
+  roles: SkeletonRole[];
+  boneKeywords: string[];
+  constraints: { keepHeadOnSpine: boolean; preferFullSkeleton: boolean };
+  message: string;
+  source?: 'local' | 'remote';
+}
+
+/** 某个步骤的界面状态，切换 Tab 时不丢失。 */
+export interface StageState<T> {
+  input: string;
+  step: string;
+  percent: number;
+  message: string;
+  error: boolean;
+  busy: boolean;
+  result: T | null;
+}
+
+/** 第二步结果，记录其依赖的骨架版本是否过期。 */
+export interface AnimationStageResult {
+  plan: AnimationPlan;
+  tuning: AnimationTuning;
+  structureVersion: number;
+  stale: boolean;
+}
+
+/** 同一动作上的持续调优参数，由交互反馈逐步修改。 */
+export interface AnimationTuning {
+  /** 动作幅度倍率。 */
+  amplitude: number;
+  /** 优先使用的手臂侧别。 */
+  armSide: 'auto' | 'left' | 'right';
+  /** 手臂静态抬升角度（弧度）。 */
+  lift: number;
+}
+
+export function createDefaultTuning(): AnimationTuning {
+  return { amplitude: 1, armSide: 'auto', lift: 0 };
+}
+
+/** glTF 场景节点信息（保留局部位姿，供动画生成与后续大模型解析使用）。 */
+export interface ModelNodeInfo {
+  name: string;
+  type: string;
+  parent: string | null;
+  children: string[];
+  position: [number, number, number];
+  quaternion: [number, number, number, number];
+  scale: [number, number, number];
+}
+
+/** 骨骼信息，含绑定姿态及是否被 SkinnedMesh.skeleton 引用。 */
+export interface ModelBoneInfo {
+  name: string;
+  parent: string | null;
+  children: string[];
+  restPosition: [number, number, number];
+  restQuaternion: [number, number, number, number];
+  skinned: boolean;
+}
+
+/** 蒙皮信息：网格、骨骼根节点与参与蒙皮的骨骼列表。 */
+export interface ModelSkinInfo {
+  mesh: string;
+  root: string | null;
+  bones: string[];
+}
+
+/** 模型内置动画片段信息。 */
+export interface ModelAnimationInfo {
+  name: string;
+  duration: number;
+  tracks: number;
+  targets: string[];
 }
 
 export interface ModelInfo {
   name: string;
   bones: string[];
   clips: string[];
+  nodes: ModelNodeInfo[];
+  boneDetails: ModelBoneInfo[];
+  skins: ModelSkinInfo[];
+  animations: ModelAnimationInfo[];
+  /** 是否存在可用于骨骼动画的蒙皮骨骼。 */
+  skeletonReady: boolean;
+  /** 骨骼节点是否由系统按模型外形自动创建。 */
+  autoRigged: boolean;
 }

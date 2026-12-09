@@ -48,27 +48,72 @@
             <p class="hint">.glb 最稳妥；.gltf 若有外部贴图或 .bin，请先打包为单文件。</p>
           </section>
 
-          <section class="panel">
+          <div class="tab-bar" role="tablist">
+            <button class="tab active" type="button" role="tab" data-tab="skeleton" aria-selected="true">
+              骨架结构
+            </button>
+            <button class="tab" type="button" role="tab" data-tab="animation" aria-selected="false">
+              动画
+            </button>
+          </div>
+
+          <section class="panel step-panel" id="skeletonPanel" data-panel="skeleton">
             <div class="panel-heading">
-              <h2>2. 描述动作</h2>
-              <span class="badge accent">自然语言</span>
+              <h2>2. 根据描述构建骨骼结构</h2>
+              <span id="structureState" class="badge">未构建</span>
             </div>
-            <form id="promptForm" class="prompt-form">
+            <form id="skeletonForm" class="prompt-form">
               <textarea
-                id="promptInput"
-                rows="4"
-                placeholder="例如：挥手 3 秒，慢一点，循环"
+                id="skeletonInput"
+                rows="3"
+                placeholder="例如：为挥手构建手臂骨骼；生成后可继续输入改进意见"
                 disabled
               ></textarea>
-              <div class="examples" id="examples">
-                <button type="button" data-prompt="挥手 3 秒，慢一点，循环">挥手</button>
-                <button type="button" data-prompt="向前走 5 秒，快一点">行走</button>
-                <button type="button" data-prompt="原地跳 2 次">跳跃</button>
-                <button type="button" data-prompt="转身一圈">转身</button>
-                <button type="button" data-prompt="停止动画">停止</button>
+              <p class="tuning-status" id="structureStatus">描述动作或骨骼位置，系统会先构建骨架并可视化</p>
+              <div class="action-row">
+                <button id="skeletonBtn" class="primary" type="submit" disabled>构建骨架</button>
+                <button id="resetStructureBtn" class="ghost" type="button" disabled>重建骨架</button>
+                <button id="verifyBuildBtn" class="ghost" type="button" disabled>验证接口构建</button>
               </div>
-              <button id="generateBtn" class="primary" type="submit" disabled>生成动画</button>
             </form>
+            <div class="progress-wrap" id="skeletonProgress" hidden>
+              <div class="progress-label">
+                <span id="skeletonProgressStep">准备中…</span>
+                <span id="skeletonProgressPercent">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="skeletonProgressFill"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel step-panel" id="animationPanel" data-panel="animation" hidden>
+            <div class="panel-heading">
+              <h2>3. 根据描述生成骨骼动画</h2>
+              <span id="animationState" class="badge">等待骨架</span>
+            </div>
+            <form id="animationForm" class="prompt-form">
+              <textarea
+                id="animationInput"
+                rows="3"
+                placeholder="例如：挥手 3 秒，慢一点，循环；生成后可继续输入改进意见"
+                disabled
+              ></textarea>
+              <p class="tuning-status" id="animationStatus">需要先完成骨架结构构建</p>
+              <div class="action-row">
+                <button id="animationBtn" class="primary" type="submit" disabled>生成动画</button>
+                <button id="resetTuningBtn" class="ghost" type="button" disabled>重置改进</button>
+              </div>
+            </form>
+            <div class="progress-wrap" id="animationProgress" hidden>
+              <div class="progress-label">
+                <span id="animationProgressStep">准备中…</span>
+                <span id="animationProgressPercent">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="animationProgressFill"></div>
+              </div>
+            </div>
           </section>
 
           <section class="panel">
@@ -78,12 +123,25 @@
             </div>
             <div class="info-grid">
               <div><span>文件</span><strong id="modelName">—</strong></div>
-              <div><span>内置动画</span><strong id="clipCount">0</strong></div>
+              <div><span>节点 / 骨骼</span><strong id="nodeCount">0 / 0</strong></div>
+              <div><span>蒙皮 / 内置动画</span><strong id="skinCount">0 / 0</strong></div>
               <div><span>当前动作</span><strong id="currentAction">—</strong></div>
             </div>
             <details>
+              <summary>节点列表</summary>
+              <ul id="nodeList" class="bone-list"><li>载入后显示</li></ul>
+            </details>
+            <details>
               <summary>骨骼列表</summary>
               <ul id="boneList" class="bone-list"><li>载入后显示</li></ul>
+            </details>
+            <details>
+              <summary>蒙皮信息</summary>
+              <ul id="skinList" class="bone-list"><li>载入后显示</li></ul>
+            </details>
+            <details>
+              <summary>内置动画</summary>
+              <ul id="clipList" class="bone-list"><li>载入后显示</li></ul>
             </details>
           </section>
 

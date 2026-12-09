@@ -1,5 +1,14 @@
 import * as THREE from 'three';
-import type { AnimationAction, AnimationPlan } from './types';
+import {
+  createDefaultTuning,
+  type AnimationAction,
+  type AnimationMode,
+  type AnimationPlan,
+  type AnimationTuning,
+  type SkeletonPlan,
+  type SkeletonRole,
+  type SkeletonStructure,
+} from './types';
 
 export const ACTION_LABELS: Record<AnimationAction, string> = {
   wave: '挥手',
@@ -19,6 +28,11 @@ function detectAction(text: string): AnimationAction {
   if (/跳|jump|hop/i.test(text)) return 'jump';
   if (/转身|旋转|转一圈|turn|rotate/i.test(text)) return 'turn';
   return 'idle';
+}
+
+/** 挥手/行走/跑步属于骨骼动作；跳跃/转身/待机是整体位移或旋转。 */
+function modeFor(action: AnimationAction): AnimationMode {
+  return action === 'wave' || action === 'walk' || action === 'run' ? 'skeleton' : 'transform';
 }
 
 function keywordsFor(action: AnimationAction): string[] {
@@ -53,6 +67,7 @@ export function parsePrompt(prompt: string): AnimationPlan {
 
   return {
     action,
+    mode: modeFor(action),
     duration,
     loop,
     speed,
@@ -61,13 +76,216 @@ export function parsePrompt(prompt: string): AnimationPlan {
   };
 }
 
-function sanitizeNodeName(name: string): string {
-  return name.replace(/[\[\]\.:/]/g, '_');
+/**
+ * 按描述解析需要的骨骼角色：部位词优先，动作词补充该动作通常会用到的部位。
+ * 例如「挥手」只生成躯干+双臂，「跑步」生成躯干+双臂+双腿。
+ */
+export function rolesForDescription(description: string): SkeletonRole[] {
+  const text = description.trim().toLowerCase();
+  const roles: SkeletonRole[] = ['hips', 'spine'];
+
+  const wantsHead = /head|头|颈部|neck/.test(text);
+  const wantsArm = /arm|hand|shoulder|臂|手|肩|wave|挥手|招手|摆手|跑步|行走|walk|run|sprint/.test(text);
+  const wantsLeg = /leg|thigh|calf|foot|腿|脚|跑步|行走|walk|run|sprint|跳跃|jump|跳/.test(text);
+
+  if (wantsHead) roles.push('head');
+  if (wantsArm) roles.push('leftArm', 'rightArm');
+  if (wantsLeg) roles.push('leftLeg', 'rightLeg');
+  return roles;
 }
 
-function quaternionValues(x: number, y: number, z: number): number[] {
-  const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
-  return [quaternion.x, quaternion.y, quaternion.z, quaternion.w];
+const ROLE_NAMES: Record<SkeletonRole, string> = {
+  hips: '髋部',
+  spine: '脊柱',
+  leftArm: '左臂',
+  rightArm: '右臂',
+  leftLeg: '左腿',
+  rightLeg: '右腿',
+  head: '头部',
+};
+
+export function describeRoles(roles: SkeletonRole[]): string {
+  return roles.map((role) => ROLE_NAMES[role]).join('、');
+}
+
+/** 本地兜底：把第一步描述解析为骨架构建计划。 */
+export function parseSkeletonDescription(description: string): SkeletonPlan {
+  const text = description.trim().toLowerCase();
+  const roles = rolesForDescription(text);
+  const keywords =
+    actionKeywordForRoles(roles);
+
+  return {
+    roles,
+    boneKeywords: keywords,
+    constraints: { keepHeadOnSpine: true, preferFullSkeleton: false },
+    message: `已解析骨架需求：${describeRoles(roles)}`,
+    source: 'local',
+  };
+}
+
+function actionKeywordForRoles(roles: SkeletonRole[]): string[] {
+  const keywords = ['root', 'torso', '躯干'];
+  if (roles.includes('head')) keywords.push('head', '头');
+  if (roles.includes('leftArm')) keywords.push('arm', 'shoulder', 'hand', '臂', '肩', '手');
+  if (roles.includes('leftLeg')) keywords.push('leg', 'thigh', 'foot', '腿', '脚');
+  return keywords;
+}
+
+export interface StructureFeedback {
+  structure: SkeletonStructure;
+  message: string;
+  changed: boolean;
+  /** 相对上一次的手臂位置增量，单位为模型尺度比例。 */
+  armDelta: [number, number];
+}
+
+/** 对已构建骨架做增量调整，不重建骨骼节点。 */
+export function applyStructureFeedback(
+  structure: SkeletonStructure,
+  feedback: string,
+): StructureFeedback {
+  const text = feedback.trim().toLowerCase();
+  let [offsetX, offsetY] = structure.armOffset;
+  let preferredArm = structure.preferredArm;
+  const changes: string[] = [];
+
+  if (/手臂.*高|抬高|举高/.test(text)) {
+    offsetY += 0.08;
+    changes.push('手臂上移');
+  }
+  if (/手臂.*低|放低|降低/.test(text)) {
+    offsetY -= 0.08;
+    changes.push('手臂下移');
+  }
+  if (/手臂.*外|分开|张开/.test(text)) {
+    offsetX += 0.06;
+    changes.push('手臂外移');
+  }
+  if (/手臂.*内|收拢/.test(text)) {
+    offsetX -= 0.06;
+    changes.push('手臂内移');
+  }
+  if (/左手|左边/.test(text)) {
+    preferredArm = 'left';
+    changes.push('优先左手');
+  }
+  if (/右手|右边/.test(text)) {
+    preferredArm = 'right';
+    changes.push('优先右手');
+  }
+  if (/重置|恢复默认/.test(text)) {
+    offsetX = 0;
+    offsetY = 0;
+    preferredArm = 'auto';
+    changes.push('结构改进已重置');
+  }
+
+  offsetX = THREE.MathUtils.clamp(offsetX, -0.3, 0.3);
+  offsetY = THREE.MathUtils.clamp(offsetY, -0.3, 0.3);
+
+  if (!changes.length) {
+    return {
+      structure,
+      message: '未识别到结构调整意见，可试：手臂位置高一点 / 手臂向外 / 优先右手',
+      changed: false,
+      armDelta: [0, 0],
+    };
+  }
+
+  return {
+    structure: {
+      ...structure,
+      version: structure.version + 1,
+      preferredArm,
+      armOffset: [offsetX, offsetY],
+      message: changes.join('，'),
+    },
+    message: changes.join('，'),
+    changed: true,
+    armDelta: [offsetX - structure.armOffset[0], offsetY - structure.armOffset[1]],
+  };
+}
+
+const ACTION_PATTERN = /挥手|招手|摆手|wave|跑|奔|run|sprint|走|步行|walk|跳|jump|hop|转身|旋转|turn|rotate|停止|暂停|stop|待机|idle/i;
+const TWEAK_PATTERN = /幅度|大一点|小一点|夸张|轻柔|快一点|慢一点|快些|慢些|左手|右手|左边|右边|抬高|举高|放低|高一点|低一点|循环|重新|重置/i;
+
+/** 判断输入是全新动作请求（而非对当前动作的改进）。 */
+export function isActionRequest(text: string): boolean {
+  return ACTION_PATTERN.test(text) && !TWEAK_PATTERN.test(text);
+}
+
+/** 把用户的改进意见增量应用到当前动作，返回可直接重新生成的新参数。 */
+export function applyFeedback(
+  plan: AnimationPlan,
+  tuning: AnimationTuning,
+  feedback: string,
+): { plan: AnimationPlan; tuning: AnimationTuning; message: string } {
+  const text = feedback.trim().toLowerCase();
+
+  if (isActionRequest(text)) {
+    const nextPlan = parsePrompt(text);
+    return {
+      plan: nextPlan,
+      tuning: createDefaultTuning(),
+      message: `已切换动作：${ACTION_LABELS[nextPlan.action]}`,
+    };
+  }
+
+  const nextPlan = { ...plan };
+  let nextTuning = { ...tuning };
+  const changes: string[] = [];
+  const clamp = THREE.MathUtils.clamp;
+
+  if (/重新|重置|恢复默认/.test(text)) {
+    nextTuning = createDefaultTuning();
+    nextPlan.speed = 1;
+    changes.push('已重置改进');
+  }
+  if (/幅度大|大一点|夸张|明显一点/.test(text)) {
+    nextTuning.amplitude = clamp(nextTuning.amplitude * 1.3, 0.2, 3);
+    changes.push('幅度增大');
+  }
+  if (/幅度小|小一点|轻柔|收敛/.test(text)) {
+    nextTuning.amplitude = clamp(nextTuning.amplitude * 0.75, 0.2, 3);
+    changes.push('幅度减小');
+  }
+  if (/快一点|快些/.test(text)) {
+    nextPlan.speed = clamp(nextPlan.speed * 1.3, 0.2, 3);
+    changes.push('速度加快');
+  }
+  if (/慢一点|慢些/.test(text)) {
+    nextPlan.speed = clamp(nextPlan.speed * 0.75, 0.2, 3);
+    changes.push('速度放缓');
+  }
+  if (/左手|左边/.test(text)) {
+    nextTuning.armSide = 'left';
+    changes.push('优先左手');
+  }
+  if (/右手|右边/.test(text)) {
+    nextTuning.armSide = 'right';
+    changes.push('优先右手');
+  }
+  if (/抬高|举高|高一点/.test(text)) {
+    nextTuning.lift = clamp(nextTuning.lift + 0.15, -0.6, 0.6);
+    changes.push('手臂抬高');
+  }
+  if (/放低|低一点/.test(text)) {
+    nextTuning.lift = clamp(nextTuning.lift - 0.15, -0.6, 0.6);
+    changes.push('手臂放低');
+  }
+  if (/不循环|单次/.test(text)) {
+    nextPlan.loop = false;
+    changes.push('改为单次');
+  } else if (/循环|一直/.test(text)) {
+    nextPlan.loop = true;
+    changes.push('改为循环');
+  }
+
+  if (!changes.length) {
+    return { plan, tuning, message: '未识别到改进意见，可试：幅度大一点 / 换右手 / 抬高一点 / 再快一点' };
+  }
+  return { plan: nextPlan, tuning: nextTuning, message: changes.join('，') };
 }
 
 function makeTimes(duration: number): number[] {
@@ -75,20 +293,71 @@ function makeTimes(duration: number): number[] {
   return Array.from({ length: segments + 1 }, (_, index) => (duration * index) / segments);
 }
 
+type AxisMode = 'swing' | 'parentX';
+
+interface BoneMotion {
+  bone: THREE.Bone;
+  /** 旋转轴，已转换到骨骼父节点的局部空间。 */
+  axis: THREE.Vector3;
+  /** 骨骼绑定姿态（局部四元数），动画值必须以此为基础叠加。 */
+  rest: THREE.Quaternion;
+}
+
+/**
+ * 计算骨骼的旋转轴：
+ * - parentX：父节点局部 X 轴，适合行走/跑步时腿臂前后摆动；
+ * - swing：由骨骼指向子骨骼的方向与世界 up 叉乘得到，适合挥手时抬臂/落臂。
+ */
+function parentSpaceAxis(bone: THREE.Bone, mode: AxisMode): THREE.Vector3 {
+  if (mode === 'parentX') return new THREE.Vector3(1, 0, 0);
+
+  const parentQuaternion = bone.parent
+    ? bone.parent.getWorldQuaternion(new THREE.Quaternion())
+    : new THREE.Quaternion();
+  parentQuaternion.invert();
+
+  const head = bone.getWorldPosition(new THREE.Vector3());
+  const childBone = bone.children.find((child) => (child as THREE.Bone).isBone) as THREE.Bone | undefined;
+  const tail = childBone
+    ? childBone.getWorldPosition(new THREE.Vector3())
+    : head.clone().add(new THREE.Vector3(0, 1, 0));
+  const direction = tail.sub(head);
+  if (direction.lengthSq() < 1e-8) direction.set(0, 1, 0);
+  direction.normalize();
+
+  const worldAxis = new THREE.Vector3().crossVectors(direction, new THREE.Vector3(0, 1, 0));
+  if (worldAxis.lengthSq() < 1e-8) worldAxis.set(0, 0, 1);
+  return worldAxis.normalize().applyQuaternion(parentQuaternion);
+}
+
+export interface ClipContext {
+  root: THREE.Object3D;
+  bones: THREE.Bone[];
+  /** SkinnedMesh.skeleton 引用的骨骼 uuid 集合。 */
+  skinnedBoneIds: Set<string>;
+  initialPosition: THREE.Vector3;
+  initialQuaternion: THREE.Quaternion;
+}
+
 /**
  * 根据动画计划生成 Three.js 动画片段。
- * 骨骼名称匹配失败时退化为根节点动画，保证任意模型都能看到反馈。
+ * 骨骼动作只驱动真实骨骼，匹配不到骨骼时返回 null，不再退化为模型旋转；
+ * 整体变换动作才驱动根节点。
  */
 export function createGeneratedClip(
   plan: AnimationPlan,
-  root: THREE.Object3D,
-  bones: THREE.Bone[],
+  context: ClipContext,
+  tuning: AnimationTuning = createDefaultTuning(),
 ): THREE.AnimationClip | null {
+  const { root, bones, skinnedBoneIds, initialPosition, initialQuaternion } = context;
   if (plan.action === 'stop') return null;
 
   const times = makeTimes(plan.duration);
   const tracks: THREE.KeyframeTrack[] = [];
   const usedNames = new Set<string>();
+  // 使用 uuid 作为轨道节点名：findNode 同时支持 uuid，可避开重名骨骼绑定错误。
+  const rootId = root.uuid;
+  const progress = (time: number): number => time / plan.duration;
 
   const addTrack = (track: THREE.KeyframeTrack): void => {
     if (usedNames.has(track.name)) return;
@@ -96,86 +365,101 @@ export function createGeneratedClip(
     tracks.push(track);
   };
 
-  // 不同模型骨骼轴向差异较大，因此使用小幅度旋转降低穿模概率。
-  const addBoneRotation = (bone: THREE.Bone, getRotation: (t: number) => number[]): void => {
-    const values = times.flatMap((time) => getRotation(time));
-    addTrack(new THREE.QuaternionKeyframeTrack(`${sanitizeNodeName(bone.name)}.quaternion`, times, values));
+  const addBoneRotation = (motion: BoneMotion, angleAt: (p: number) => number): void => {
+    const values: number[] = [];
+    for (const time of times) {
+      const delta = new THREE.Quaternion().setFromAxisAngle(motion.axis, angleAt(progress(time)));
+      // 左乘 delta：在父节点空间叠加旋转，同时完整保留骨骼的绑定姿态。
+      const quaternion = delta.multiply(motion.rest);
+      values.push(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+    }
+    addTrack(new THREE.QuaternionKeyframeTrack(`${motion.bone.uuid}.quaternion`, times, values));
   };
 
-  const rootName = sanitizeNodeName(root.name || 'AgentAnimationRoot');
-  const addRootRotation = (getRotation: (t: number) => number[]): void => {
-    const values = times.flatMap((time) => getRotation(time));
-    addTrack(new THREE.QuaternionKeyframeTrack(`${rootName}.quaternion`, times, values));
+  const addRootRotation = (angleAt: (p: number) => number): void => {
+    const values: number[] = [];
+    for (const time of times) {
+      const delta = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(0, angleAt(progress(time)), 0),
+      );
+      const quaternion = delta.multiply(initialQuaternion);
+      values.push(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+    }
+    addTrack(new THREE.QuaternionKeyframeTrack(`${rootId}.quaternion`, times, values));
   };
 
-  const addRootPosition = (getPosition: (t: number) => number[]): void => {
-    const values = times.flatMap((time) => getPosition(time));
-    addTrack(new THREE.VectorKeyframeTrack(`${rootName}.position`, times, values));
+  const addRootPosition = (offsetAt: (p: number) => number): void => {
+    const values: number[] = [];
+    for (const time of times) {
+      values.push(
+        initialPosition.x,
+        initialPosition.y + offsetAt(progress(time)),
+        initialPosition.z,
+      );
+    }
+    addTrack(new THREE.VectorKeyframeTrack(`${rootId}.position`, times, values));
   };
 
-  const progress = (time: number): number => time / plan.duration;
+  /** 优先选择真正参与蒙皮的骨骼，并按反馈的左右偏好排序。 */
+  const selectBones = (pattern: RegExp, limit: number): THREE.Bone[] => {
+    const matched = bones.filter((bone) => pattern.test(bone.name));
+    const skinned = matched.filter((bone) => skinnedBoneIds.has(bone.uuid));
+    const pool = skinned.length ? skinned : matched;
+    if (tuning.armSide === 'auto') return pool.slice(0, limit);
+    const side = tuning.armSide === 'left' ? /left|左/i : /right|右/i;
+    return [...pool.filter((bone) => side.test(bone.name)), ...pool.filter((bone) => !side.test(bone.name))]
+      .slice(0, limit);
+  };
+
+  /** 把手臂静态抬升角度叠加到绑定姿态上。 */
+  const armRest = (bone: THREE.Bone, axis: THREE.Vector3): THREE.Quaternion =>
+    new THREE.Quaternion().setFromAxisAngle(axis, tuning.lift).multiply(bone.quaternion);
 
   switch (plan.action) {
     case 'wave': {
       const arm =
-        bones.find((bone) => /arm|shoulder|upperarm|臂|肩/i.test(bone.name)) ??
-        bones.find((bone) => /hand|手/i.test(bone.name));
-      if (arm) {
-        addBoneRotation(arm, (time) =>
-          quaternionValues(0, 0, Math.sin(progress(time) * Math.PI * 4) * 0.5),
-        );
-      } else {
-        addRootRotation((time) =>
-          quaternionValues(0, Math.sin(progress(time) * Math.PI * 4) * 0.12, 0),
-        );
-      }
+        selectBones(/arm|shoulder|upperarm|臂|肩/i, 1)[0] ?? selectBones(/hand|手/i, 1)[0];
+      if (!arm) return null;
+      const axis = parentSpaceAxis(arm, 'swing');
+      addBoneRotation(
+        { bone: arm, axis, rest: armRest(arm, axis) },
+        (p) => Math.sin(p * Math.PI * 4) * 0.5 * tuning.amplitude,
+      );
       break;
     }
     case 'walk':
     case 'run': {
       const amplitude = plan.action === 'run' ? 0.55 : 0.35;
       const frequency = Math.PI * (plan.action === 'run' ? 6 : 4);
-      const legBones = bones
-        .filter((bone) => /leg|thigh|calf|foot|腿|脚/i.test(bone.name))
-        .slice(0, 4);
-      const armBones = bones
-        .filter((bone) => /arm|shoulder|臂|肩/i.test(bone.name))
-        .slice(0, 4);
+      const legBones = selectBones(/leg|thigh|calf|foot|腿|脚/i, 4);
+      const armBones = selectBones(/arm|shoulder|臂|肩/i, 4);
+      if (!legBones.length && !armBones.length) return null;
 
       legBones.forEach((bone, index) => {
-        addBoneRotation(bone, (time) =>
-          quaternionValues(Math.sin(progress(time) * frequency + index * Math.PI) * amplitude, 0, 0),
+        addBoneRotation(
+          { bone, axis: parentSpaceAxis(bone, 'parentX'), rest: bone.quaternion.clone() },
+          (p) => Math.sin(p * frequency + index * Math.PI) * amplitude * tuning.amplitude,
         );
       });
       armBones.forEach((bone, index) => {
-        addBoneRotation(bone, (time) =>
-          quaternionValues(-Math.sin(progress(time) * frequency + index * Math.PI) * amplitude * 0.7, 0, 0),
+        const axis = parentSpaceAxis(bone, 'parentX');
+        addBoneRotation(
+          { bone, axis, rest: armRest(bone, axis) },
+          (p) => -Math.sin(p * frequency + index * Math.PI) * amplitude * 0.7 * tuning.amplitude,
         );
       });
-
-      if (tracks.length === 0) {
-        addRootPosition((time) => [
-          root.position.x,
-          root.position.y + Math.abs(Math.sin(progress(time) * frequency)) * 0.06,
-          root.position.z,
-        ]);
-      }
       break;
     }
     case 'jump': {
-      addRootPosition((time) => [
-        root.position.x,
-        root.position.y + Math.sin(progress(time) * Math.PI) * 0.7,
-        root.position.z,
-      ]);
+      addRootPosition((p) => Math.sin(p * Math.PI) * 0.7 * tuning.amplitude);
       break;
     }
     case 'turn': {
-      addRootRotation((time) => quaternionValues(0, progress(time) * Math.PI * 2, 0));
+      addRootRotation((p) => p * Math.PI * 2 * tuning.amplitude);
       break;
     }
     case 'idle': {
-      addRootRotation((time) => quaternionValues(0, Math.sin(progress(time) * Math.PI * 2) * 0.05, 0));
+      addRootRotation((p) => Math.sin(p * Math.PI * 2) * 0.05 * tuning.amplitude);
       break;
     }
   }

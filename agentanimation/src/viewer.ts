@@ -1,8 +1,53 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { createGeneratedClip } from './animation';
-import type { AnimationPlan, ModelInfo } from './types';
+import { applyStructureFeedback, createGeneratedClip, describeRoles } from './animation';
+import { buildAutoRig } from './autorig';
+import {
+  createDefaultTuning,
+  type AnimationPlan,
+  type AnimationTuning,
+  type ModelAnimationInfo,
+  type ModelBoneInfo,
+  type ModelInfo,
+  type ModelNodeInfo,
+  type ModelSkinInfo,
+  type SkeletonPlan,
+  type SkeletonRole,
+  type SkeletonStructure,
+} from './types';
+
+const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+interface RestTransform {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  scale: THREE.Vector3;
+}
+
+interface OriginalMesh {
+  parent: THREE.Object3D;
+  mesh: THREE.Mesh;
+  index: number;
+}
+
+export interface SkeletonMeshPayload {
+  name: string;
+  positions: number[];
+  groups: Array<{ name?: string; indices: number[] }>;
+  indices?: number[];
+}
+
+function roleForBone(name: string): SkeletonRole | null {
+  if (/head|neck|头|颈/i.test(name)) return 'head';
+  if (/left.*arm|arm.*left|左.*臂|臂.*左/i.test(name)) return 'leftArm';
+  if (/right.*arm|arm.*right|右.*臂|臂.*右/i.test(name)) return 'rightArm';
+  if (/left.*leg|leg.*left|左.*腿|腿.*左/i.test(name)) return 'leftLeg';
+  if (/right.*leg|leg.*right|右.*腿|腿.*右/i.test(name)) return 'rightLeg';
+  if (/hips|pelvis|髋|root/i.test(name)) return 'hips';
+  if (/spine|torso|chest|躯干/i.test(name)) return 'spine';
+  return null;
+}
 
 function disposeObject(root: THREE.Object3D): void {
   root.traverse((object) => {
@@ -15,6 +60,27 @@ function disposeObject(root: THREE.Object3D): void {
       material?.dispose();
     }
   });
+}
+
+function createLabelSprite(text: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = 'rgba(10, 15, 30, 0.82)';
+    context.fillRect(0, 0, 256, 64);
+    context.fillStyle = '#93c5fd';
+    context.font = 'bold 26px sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(text, 128, 32);
+  }
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }),
+  );
+  sprite.scale.set(0.62, 0.155, 1);
+  return sprite;
 }
 
 export class ModelViewer {
@@ -30,12 +96,30 @@ export class ModelViewer {
   private mixer: THREE.AnimationMixer | null = null;
   private currentAction: THREE.AnimationAction | null = null;
   private modelRoot: THREE.Group | null = null;
+  private sourceGltfBuffer: ArrayBuffer | null = null;
   private modelName = '';
+  private modelScale = 1;
   private bones: THREE.Bone[] = [];
   private clips: THREE.AnimationClip[] = [];
+  private nodes: ModelNodeInfo[] = [];
+  private boneDetails: ModelBoneInfo[] = [];
+  private skins: ModelSkinInfo[] = [];
+  private animations: ModelAnimationInfo[] = [];
+  private readonly skinnedBoneIds = new Set<string>();
+  private readonly boneRest = new Map<THREE.Bone, RestTransform>();
   private readonly initialPosition = new THREE.Vector3();
   private readonly initialQuaternion = new THREE.Quaternion();
+  private readonly initialScale = new THREE.Vector3(1, 1, 1);
+  private autoRigged = false;
+  private readonly originalMeshes: OriginalMesh[] = [];
+  private structure: SkeletonStructure | null = null;
+  private skeletonHelper: THREE.Group | null = null;
+  private pausedForSkeleton = false;
   private frameId = 0;
+
+  private get skeletonReady(): boolean {
+    return this.skinnedBoneIds.size > 0;
+  }
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -67,8 +151,7 @@ export class ModelViewer {
     fillLight.position.set(-4, 2, -3);
     this.scene.add(fillLight);
 
-    const grid = new THREE.GridHelper(20, 20, 0x334155, 0x1e293b);
-    this.scene.add(grid);
+    this.scene.add(new THREE.GridHelper(20, 20, 0x334155, 0x1e293b));
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -98,11 +181,158 @@ export class ModelViewer {
     }
 
     const data = extension === 'glb' ? await file.arrayBuffer() : await file.text();
+    this.sourceGltfBuffer = extension === 'glb' ? data as ArrayBuffer : null;
     const gltf = await new Promise<GLTF>((resolve, reject) => {
       this.loader.parse(data, '', resolve, reject);
     });
 
     this.applyModel(gltf.scene, gltf.animations, file.name);
+  }
+
+  /** 提取当前模型几何，供可选验证入口调用正式骨骼构建接口。 */
+  getMeshInputs(maxVerticesPerMesh = 5000): SkeletonMeshPayload[] {
+    if (!this.modelRoot) return [];
+    this.modelRoot.updateMatrixWorld(true);
+    const result: SkeletonMeshPayload[] = [];
+    const vertex = new THREE.Vector3();
+
+    this.modelRoot.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
+      const attribute = mesh.geometry?.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!attribute) return;
+
+      const total = attribute.count;
+      const step = Math.max(1, Math.ceil(total / maxVerticesPerMesh));
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let source = 0; source < total; source += step) {
+        vertex.fromBufferAttribute(attribute, source).applyMatrix4(mesh.matrixWorld);
+        positions.push(vertex.x, vertex.y, vertex.z);
+        indices.push(indices.length);
+      }
+      if (!positions.length) return;
+
+      result.push({
+        name: mesh.name || `mesh-${result.length}`,
+        positions,
+        indices,
+        groups: [{ name: mesh.name || `mesh-${result.length}`, indices }],
+      });
+    });
+    return result;
+  }
+
+  /** 提取补全所需字段；已有节点角色由后端从源 glTF 名称推断。 */
+  getCompletionPayload(): {
+    sourceGltfBase64?: string;
+    existingSkeleton: { nodes: unknown[]; bones: Array<{ id: string; role: 'custom' }> };
+    preserveNodeIndices: boolean;
+  } {
+    const sourceGltfBase64 = this.sourceGltfBuffer
+      ? this.arrayBufferToBase64(this.sourceGltfBuffer)
+      : undefined;
+    return {
+      sourceGltfBase64,
+      existingSkeleton: {
+        nodes: [],
+        bones: this.bones.map((bone) => ({ id: bone.name, role: 'custom' as const })),
+      },
+      preserveNodeIndices: Boolean(sourceGltfBase64),
+    };
+  }
+
+  private arrayBufferToBase64(buffer: ArrayBuffer): string {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary);
+  }
+
+  private registerBone(bone: THREE.Bone): void {
+    if (this.bones.some((item) => item.uuid === bone.uuid)) return;
+    this.bones.push(bone);
+    this.boneRest.set(bone, {
+      position: bone.position.clone(),
+      quaternion: bone.quaternion.clone(),
+      scale: bone.scale.clone(),
+    });
+  }
+
+  /** 从当前场景树重建节点、骨骼、蒙皮与内置动画信息。 */
+  private collectModelInfo(root: THREE.Group, clips: THREE.AnimationClip[]): void {
+    this.bones = [];
+    this.boneRest.clear();
+    this.nodes = [];
+    this.skins = [];
+    this.animations = [];
+    this.skinnedBoneIds.clear();
+
+    root.traverse((object) => {
+      this.nodes.push({
+        name: object.name || '(未命名)',
+        type: object.type,
+        parent: object.parent ? object.parent.name || '(未命名)' : null,
+        children: object.children.map((child) => child.name || '(未命名)'),
+        position: object.position.toArray() as [number, number, number],
+        quaternion: object.quaternion.toArray() as [number, number, number, number],
+        scale: object.scale.toArray() as [number, number, number],
+      });
+
+      const bone = object as THREE.Bone;
+      if (bone.isBone) this.registerBone(bone);
+    });
+
+    root.traverse((object) => {
+      const mesh = object as THREE.SkinnedMesh;
+      if (!mesh.isSkinnedMesh || !mesh.skeleton) return;
+
+      const skeleton = mesh.skeleton;
+      const skeletonBones = new Set(skeleton.bones);
+      const skeletonRoot = skeleton.bones.find(
+        (bone) => !bone.parent || !skeletonBones.has(bone.parent as THREE.Bone),
+      );
+      this.skins.push({
+        mesh: mesh.name || '(未命名)',
+        root: skeletonRoot?.name ?? null,
+        bones: skeleton.bones.map((bone) => bone.name || '(未命名)'),
+      });
+
+      skeleton.bones.forEach((bone) => {
+        this.skinnedBoneIds.add(bone.uuid);
+        this.registerBone(bone);
+      });
+    });
+
+    this.boneDetails = this.bones.map((bone) => ({
+      name: bone.name || '(未命名)',
+      parent: bone.parent && (bone.parent as THREE.Bone).isBone ? bone.parent.name : null,
+      children: bone.children
+        .filter((child) => (child as THREE.Bone).isBone)
+        .map((child) => child.name || '(未命名)'),
+      restPosition: bone.position.toArray() as [number, number, number],
+      restQuaternion: bone.quaternion.toArray() as [number, number, number, number],
+      skinned: this.skinnedBoneIds.has(bone.uuid),
+    }));
+
+    this.animations = clips.map((clip) => ({
+      name: clip.name || '(未命名)',
+      duration: clip.duration,
+      tracks: clip.tracks.length,
+      targets: Array.from(
+        new Set(
+          clip.tracks.map((track) => {
+            try {
+              return THREE.PropertyBinding.parseTrackName(track.name).nodeName || '(根节点)';
+            } catch {
+              return '(未知)';
+            }
+          }),
+        ),
+      ),
+    }));
   }
 
   private applyModel(root: THREE.Group, clips: THREE.AnimationClip[], name: string): void {
@@ -114,27 +344,33 @@ export class ModelViewer {
     const box = new THREE.Box3().setFromObject(root);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    const maxDimension = Math.max(size.x, size.y, size.z, 1);
-
-    root.traverse((object) => {
-      const bone = object as THREE.Bone;
-      if (bone.isBone) this.bones.push(bone);
-    });
+    this.modelScale = Math.max(size.x, size.y, size.z, 1);
 
     this.modelRoot = root;
     this.modelName = name;
     this.clips = clips;
     this.initialPosition.copy(root.position);
     this.initialQuaternion.copy(root.quaternion);
+    this.initialScale.copy(root.scale);
     this.scene.add(root);
 
     this.mixer = new THREE.AnimationMixer(root);
+    this.collectModelInfo(root, clips);
+
+    // 记录可用于自动蒙皮的原始网格，重建骨架时据此恢复。
+    root.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
+      if (!mesh.geometry?.getAttribute('position') || !mesh.parent) return;
+      this.originalMeshes.push({ parent: mesh.parent, mesh, index: mesh.parent.children.indexOf(mesh) });
+    });
+
     this.controls.target.copy(center);
     this.camera.position
       .copy(center)
-      .add(new THREE.Vector3(maxDimension * 0.9, maxDimension * 0.6, maxDimension * 1.4));
-    this.camera.near = Math.max(0.01, maxDimension / 100);
-    this.camera.far = maxDimension * 100;
+      .add(new THREE.Vector3(this.modelScale * 0.9, this.modelScale * 0.6, this.modelScale * 1.4));
+    this.camera.near = Math.max(0.01, this.modelScale / 100);
+    this.camera.far = this.modelScale * 100;
     this.camera.updateProjectionMatrix();
     this.controls.update();
   }
@@ -150,12 +386,335 @@ export class ModelViewer {
     if (this.mixer) this.mixer.timeScale = 1;
   }
 
+  /** 恢复根节点与所有骨骼的绑定姿态，避免上一次动画残留影响下一次生成。 */
+  private restoreRestPose(): void {
+    if (this.modelRoot) {
+      this.modelRoot.position.copy(this.initialPosition);
+      this.modelRoot.quaternion.copy(this.initialQuaternion);
+      this.modelRoot.scale.copy(this.initialScale);
+    }
+    for (const [bone, rest] of this.boneRest) {
+      bone.position.copy(rest.position);
+      bone.quaternion.copy(rest.quaternion);
+      bone.scale.copy(rest.scale);
+    }
+    this.modelRoot?.updateMatrixWorld(true);
+  }
+
+  /** 移除自动骨架和蒙皮网格，恢复原始网格，以便按新描述重建。 */
+  private restoreOriginalMeshes(): void {
+    if (!this.modelRoot) return;
+    this.clearSkeletonHelper();
+
+    const toRemove: THREE.Object3D[] = [];
+    this.modelRoot.traverse((object) => {
+      if ((object as THREE.SkinnedMesh).isSkinnedMesh && object.userData.autoRig === true) {
+        toRemove.push(object);
+      }
+      const bone = object as THREE.Bone;
+      if (bone.isBone && bone.name.startsWith('Auto')) toRemove.push(bone);
+    });
+    toRemove.forEach((object) => {
+      object.parent?.remove(object);
+      if ((object as THREE.SkinnedMesh).isSkinnedMesh) {
+        (object as THREE.Mesh).geometry?.dispose();
+      }
+    });
+
+    this.originalMeshes.forEach(({ parent, mesh, index }) => {
+      if (mesh.parent) return;
+      parent.add(mesh);
+      parent.children.splice(parent.children.indexOf(mesh), 1);
+      parent.children.splice(Math.min(index, parent.children.length), 0, mesh);
+    });
+    this.autoRigged = false;
+    this.collectModelInfo(this.modelRoot, this.clips);
+  }
+
+  private createStructure(
+    version: number,
+    createdBy: 'model' | 'auto',
+    message: string,
+    preferredArm: 'auto' | 'left' | 'right' = 'auto',
+    armOffset: [number, number] = [0, 0],
+  ): SkeletonStructure {
+    const boneSummaries = this.bones
+      .map((bone) => ({ bone, role: roleForBone(bone.name) }))
+      .filter((item): item is { bone: THREE.Bone; role: SkeletonRole } => item.role !== null)
+      .map(({ bone, role }) => ({
+        name: bone.name || '(未命名)',
+        role,
+        parent: bone.parent && (bone.parent as THREE.Bone).isBone ? bone.parent.name : null,
+        restPosition: bone.position.toArray() as [number, number, number],
+        restQuaternion: bone.quaternion.toArray() as [number, number, number, number],
+      }));
+
+    return {
+      version,
+      roles: Array.from(new Set(boneSummaries.map((item) => item.role))),
+      bones: boneSummaries,
+      skinnedMeshes: this.skins.map((skin) => skin.mesh),
+      createdBy,
+      preferredArm,
+      armOffset,
+      message,
+    };
+  }
+
+  /** 第一步：根据描述构建骨骼结构，并产出结构摘要。 */
+  async buildSkeleton(
+    plan: SkeletonPlan,
+    onProgress?: (step: string, percent: number) => void,
+  ): Promise<{ structure: SkeletonStructure | null; reason?: string }> {
+    const report = (step: string, percent: number): void => onProgress?.(step, percent);
+    if (!this.mixer || !this.modelRoot) return { structure: null, reason: '请先载入模型' };
+
+    report('第一步：根据描述构建骨骼结构', 10);
+    await nextFrame();
+    report('识别模型外形', 25);
+    await nextFrame();
+
+    const wanted = [...plan.roles].sort().join(',');
+    const current = [...(this.structure?.roles ?? [])].sort().join(',');
+    const rolesChanged = this.autoRigged && wanted !== current;
+
+    if (rolesChanged) {
+      report('按新描述重建骨骼', 40);
+      await nextFrame();
+      this.restoreOriginalMeshes();
+    }
+
+    if (!this.autoRigged && !this.skeletonReady) {
+      if (!buildAutoRig(this.modelRoot, plan.roles)) {
+        return { structure: null, reason: '模型没有可用于蒙皮的网格，无法构建骨骼结构' };
+      }
+      this.autoRigged = true;
+      this.collectModelInfo(this.modelRoot, this.clips);
+    }
+
+    report('生成骨架结构摘要', 70);
+    await nextFrame();
+    this.structure = this.createStructure(
+      (this.structure?.version ?? 0) + 1,
+      this.autoRigged ? 'auto' : 'model',
+      plan.message,
+    );
+    report('骨架结构已就绪', 100);
+    return { structure: this.structure };
+  }
+
+  /** 对已有骨架做增量调整，不重建骨骼节点。 */
+  async refineSkeleton(
+    feedback: string,
+    onProgress?: (step: string, percent: number) => void,
+  ): Promise<{ structure: SkeletonStructure | null; message: string; changed: boolean; reason?: string }> {
+    const report = (step: string, percent: number): void => onProgress?.(step, percent);
+    if (!this.structure || !this.modelRoot) {
+      return { structure: null, message: '', changed: false, reason: '请先完成第一步：构建骨骼结构' };
+    }
+
+    // 「增加/补充骨骼」按描述扩展结构，而不是只更新版本号。
+    if (/增加|添加|再加|补充|补上/.test(feedback)) {
+      const extra: SkeletonRole[] = [];
+      if (/头|颈|head|neck/i.test(feedback)) extra.push('head');
+      if (/腿|脚|leg|foot/i.test(feedback)) extra.push('leftLeg', 'rightLeg');
+      if (/手|臂|arm|hand/i.test(feedback)) extra.push('leftArm', 'rightArm');
+      if (extra.length) {
+        report('按描述补充骨骼', 25);
+        await nextFrame();
+        const roles = Array.from(new Set([...(this.structure?.roles ?? []), ...extra]));
+        const plan: SkeletonPlan = {
+          roles,
+          boneKeywords: [],
+          constraints: { keepHeadOnSpine: true, preferFullSkeleton: false },
+          message: `补充骨骼：${describeRoles(extra)}`,
+          source: 'local',
+        };
+        const rebuilt = await this.buildSkeleton(plan, onProgress);
+        return {
+          structure: rebuilt.structure,
+          message: rebuilt.structure ? `已补充骨骼：${describeRoles(extra)}` : rebuilt.reason ?? '补充失败',
+          changed: Boolean(rebuilt.structure),
+          reason: rebuilt.reason,
+        };
+      }
+    }
+
+    if (/手臂|臂|arm/i.test(feedback) && !this.structure.roles.some((role) => role.endsWith('Arm'))) {
+      return {
+        structure: this.structure,
+        message: '当前骨架没有手臂骨骼，请先输入「增加手臂骨骼」',
+        changed: false,
+      };
+    }
+
+    report('应用结构调整意见', 25);
+    await nextFrame();
+    const outcome = applyStructureFeedback(this.structure, feedback);
+    if (!outcome.changed) {
+      report('结构调整完成', 100);
+      return { structure: this.structure, message: outcome.message, changed: false };
+    }
+
+    const [deltaX, deltaY] = outcome.armDelta;
+    if (deltaX !== 0 || deltaY !== 0) {
+      const stepX = deltaX * this.modelScale;
+      const stepY = deltaY * this.modelScale;
+      this.structure.bones.forEach((summary) => {
+        if (summary.role !== 'leftArm' && summary.role !== 'rightArm') return;
+        const bone = this.bones.find((item) => item.name === summary.name);
+        if (!bone) return;
+        bone.position.x += summary.role === 'leftArm' ? -stepX : stepX;
+        bone.position.y += stepY;
+      });
+      this.modelRoot.updateMatrixWorld(true);
+      // 调整后把当前姿态作为新的绑定姿态，避免静止时网格变形。
+      this.modelRoot.traverse((object) => {
+        const mesh = object as THREE.SkinnedMesh;
+        if (mesh.isSkinnedMesh) mesh.skeleton.calculateInverses();
+      });
+      this.collectModelInfo(this.modelRoot, this.clips);
+    }
+
+    this.structure = outcome.structure;
+    this.refreshSkeletonHelper();
+    report('结构调整完成', 100);
+    return { structure: this.structure, message: outcome.message, changed: true };
+  }
+
+  /** 第二步：基于已构建的结构生成骨骼动画。 */
+  async generateAnimation(
+    plan: AnimationPlan,
+    tuning: AnimationTuning = createDefaultTuning(),
+    onProgress?: (step: string, percent: number) => void,
+  ): Promise<{ played: boolean; reason?: string }> {
+    const report = (step: string, percent: number): void => onProgress?.(step, percent);
+    if (!this.mixer || !this.modelRoot) return { played: false, reason: '请先载入模型' };
+    if (!this.structure) return { played: false, reason: '请先完成第一步：构建骨骼结构' };
+
+    report('第二步：生成骨骼动画', 15);
+    await nextFrame();
+    this.stopCurrentAction();
+    this.restoreRestPose();
+    this.showSkeleton(false);
+
+    report('生成关键帧轨道', 55);
+    await nextFrame();
+    const clip = createGeneratedClip(
+      plan,
+      {
+        root: this.modelRoot,
+        bones: this.bones,
+        skinnedBoneIds: this.skinnedBoneIds,
+        initialPosition: this.initialPosition,
+        initialQuaternion: this.initialQuaternion,
+      },
+      tuning,
+    );
+    if (!clip) {
+      return {
+        played: false,
+        reason: this.bones.length
+          ? '未找到与动作匹配的骨骼，无法生成骨骼动画'
+          : '模型没有可用于蒙皮的网格，无法生成骨骼动画',
+      };
+    }
+
+    report('应用动画', 88);
+    await nextFrame();
+    this.mixer.timeScale = plan.speed;
+    const action = this.mixer.clipAction(clip);
+    action.setLoop(plan.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    action.clampWhenFinished = !plan.loop;
+    action.reset().fadeIn(0.2).play();
+    this.currentAction = action;
+    report('生成完成', 100);
+    return { played: true };
+  }
+
+  getStructure(): SkeletonStructure | null {
+    return this.structure;
+  }
+
+  /** 在骨架结构 Tab 中显示骨骼层级，模型保持绑定姿态。 */
+  showSkeleton(visible: boolean): void {
+    if (visible) {
+      if (!this.structure || !this.modelRoot) return;
+      if (this.currentAction && !this.currentAction.paused) {
+        this.currentAction.paused = true;
+        this.pausedForSkeleton = true;
+      }
+      this.restoreRestPose();
+      this.refreshSkeletonHelper();
+    } else {
+      this.clearSkeletonHelper();
+      if (this.pausedForSkeleton && this.currentAction) {
+        this.currentAction.paused = false;
+      }
+      this.pausedForSkeleton = false;
+    }
+  }
+
+  private clearSkeletonHelper(): void {
+    if (!this.skeletonHelper) return;
+    this.scene.remove(this.skeletonHelper);
+    disposeObject(this.skeletonHelper);
+    this.skeletonHelper.traverse((object) => {
+      const sprite = object as THREE.Sprite;
+      if (!sprite.isSprite) return;
+      sprite.material.map?.dispose();
+      sprite.material.dispose();
+    });
+    this.skeletonHelper = null;
+  }
+
+  private refreshSkeletonHelper(): void {
+    this.clearSkeletonHelper();
+    if (!this.structure || !this.modelRoot) return;
+
+    this.modelRoot.updateMatrixWorld(true);
+    const group = new THREE.Group();
+    group.name = 'SkeletonHelper';
+    const radius = Math.max(0.012, this.modelScale * 0.014);
+    const byName = new Map(this.bones.map((bone) => [bone.name, bone]));
+
+    this.structure.bones.forEach((summary) => {
+      const bone = byName.get(summary.name);
+      if (!bone) return;
+      const position = bone.getWorldPosition(new THREE.Vector3());
+      const marker = new THREE.Mesh(
+        new THREE.SphereGeometry(radius, 12, 12),
+        new THREE.MeshBasicMaterial({ color: summary.role.includes('Arm') ? 0x38bdf8 : 0xfbbf24, depthTest: false }),
+      );
+      marker.position.copy(position);
+      group.add(marker);
+
+      const label = createLabelSprite(describeRoles([summary.role]));
+      label.position.copy(position).add(new THREE.Vector3(0, radius * 2.4, 0));
+      group.add(label);
+
+      const parentBone = summary.parent ? byName.get(summary.parent) : undefined;
+      if (parentBone) {
+        const parentPosition = parentBone.getWorldPosition(new THREE.Vector3());
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([parentPosition, position]),
+          new THREE.LineBasicMaterial({ color: 0x60a5fa, depthTest: false }),
+        );
+        group.add(line);
+      }
+    });
+
+    this.skeletonHelper = group;
+    this.scene.add(group);
+  }
+
   private clearModel(): void {
     this.stopCurrentAction();
     if (this.mixer && this.modelRoot) {
       this.mixer.uncacheRoot(this.modelRoot);
     }
     this.mixer = null;
+    this.clearSkeletonHelper();
 
     if (this.modelRoot) {
       this.scene.remove(this.modelRoot);
@@ -165,7 +724,17 @@ export class ModelViewer {
 
     this.bones = [];
     this.clips = [];
+    this.nodes = [];
+    this.boneDetails = [];
+    this.skins = [];
+    this.animations = [];
+    this.skinnedBoneIds.clear();
+    this.boneRest.clear();
+    this.originalMeshes.length = 0;
     this.modelName = '';
+    this.autoRigged = false;
+    this.structure = null;
+    this.pausedForSkeleton = false;
   }
 
   getInfo(): ModelInfo {
@@ -173,28 +742,13 @@ export class ModelViewer {
       name: this.modelName || '未命名模型',
       bones: this.bones.map((bone) => bone.name),
       clips: this.clips.map((clip) => clip.name),
+      nodes: this.nodes,
+      boneDetails: this.boneDetails,
+      skins: this.skins,
+      animations: this.animations,
+      skeletonReady: this.skinnedBoneIds.size > 0,
+      autoRigged: this.autoRigged,
     };
-  }
-
-  playPlan(plan: AnimationPlan): boolean {
-    if (!this.mixer || !this.modelRoot) return false;
-
-    this.stopCurrentAction();
-    this.modelRoot.position.copy(this.initialPosition);
-    this.modelRoot.quaternion.copy(this.initialQuaternion);
-
-    if (plan.action === 'stop') return true;
-
-    const clip = createGeneratedClip(plan, this.modelRoot, this.bones);
-    if (!clip) return false;
-
-    this.mixer.timeScale = plan.speed;
-    const action = this.mixer.clipAction(clip);
-    action.setLoop(plan.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-    action.clampWhenFinished = !plan.loop;
-    action.reset().fadeIn(0.2).play();
-    this.currentAction = action;
-    return true;
   }
 
   pause(): void {
@@ -207,9 +761,7 @@ export class ModelViewer {
 
   reset(): void {
     this.stopCurrentAction();
-    if (!this.modelRoot) return;
-    this.modelRoot.position.copy(this.initialPosition);
-    this.modelRoot.quaternion.copy(this.initialQuaternion);
+    this.restoreRestPose();
   }
 
   dispose(): void {
