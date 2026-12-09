@@ -274,6 +274,7 @@ export class ModelViewer {
 
     root.traverse((object) => {
       this.nodes.push({
+        id: object.uuid,
         name: object.name || '(未命名)',
         type: object.type,
         parent: object.parent ? object.parent.name || '(未命名)' : null,
@@ -605,11 +606,14 @@ export class ModelViewer {
 
     report('生成关键帧轨道', 55);
     await nextFrame();
+    const nodeObjects: THREE.Object3D[] = [];
+    this.modelRoot.traverse((object) => nodeObjects.push(object));
     const clip = createGeneratedClip(
       plan,
       {
         root: this.modelRoot,
         bones: this.bones,
+        nodeObjects,
         skinnedBoneIds: this.skinnedBoneIds,
         initialPosition: this.initialPosition,
         initialQuaternion: this.initialQuaternion,

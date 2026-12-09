@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 Action = Literal["wave", "walk", "run", "jump", "turn", "idle", "stop"]
-Mode = Literal["skeleton", "transform"]
+Mode = Literal["skeleton", "node", "transform"]
 SkeletonRole = Literal["hips", "spine", "head", "leftArm", "rightArm", "leftLeg", "rightLeg"]
 
 FULL_SKELETON_ROLES: List[SkeletonRole] = [
@@ -58,6 +58,7 @@ class PlanResponse(BaseModel):
     loop: bool
     speed: float
     boneKeywords: List[str]
+    nodeKeywords: Optional[List[str]] = None
     message: str
 
 
@@ -94,6 +95,9 @@ ACTION_LABELS = {
     "stop": "停止",
 }
 
+NODE_HINTS = ("节点", "关节", "转轴", "铰链", "部件", "齿轮", "叶片", "尾巴", "tail", "joint", "pivot", "hinge", "part")
+NODE_KEYWORDS = ("joint", "pivot", "hinge", "转轴", "关节", "node", "节点", "tail", "尾巴", "part", "部件")
+
 KEYWORDS = {
     "wave": ["arm", "hand", "shoulder", "臂", "手", "肩"],
     "walk": ["leg", "thigh", "calf", "foot", "arm", "腿", "脚", "臂"],
@@ -125,8 +129,9 @@ def parse_prompt(prompt: str) -> PlanResponse:
     else:
         action = "idle"
 
-    # 骨骼动作必须驱动真实骨骼；跳跃/转身/待机属于整体位移或旋转。
-    mode: Mode = "skeleton" if action in ("wave", "walk", "run") else "transform"
+    # 出现节点/关节线索时驱动普通节点；否则骨骼动作驱动骨骼，其余驱动根节点。
+    has_node_hint = any(word in text for word in NODE_HINTS)
+    mode: Mode = "node" if has_node_hint else ("skeleton" if action in ("wave", "walk", "run") else "transform")
 
     # 时长支持“3 秒”“2s”，并限制在合理范围内。
     duration_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:秒|s\b)", text)
@@ -150,7 +155,8 @@ def parse_prompt(prompt: str) -> PlanResponse:
         loop=loop,
         speed=speed,
         boneKeywords=KEYWORDS[action],
-        message=f"已识别动作：{ACTION_LABELS[action]}",
+        nodeKeywords=list(NODE_KEYWORDS) if mode == "node" else None,
+        message=f"已识别动作：{ACTION_LABELS[action]}{'（节点）' if mode == 'node' else ''}",
     )
 
 

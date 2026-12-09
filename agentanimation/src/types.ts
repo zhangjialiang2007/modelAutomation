@@ -1,7 +1,7 @@
 export type AnimationAction = 'wave' | 'walk' | 'run' | 'jump' | 'turn' | 'idle' | 'stop';
 
-/** skeleton：驱动蒙皮骨骼；transform：驱动模型根节点的位移/旋转/缩放。 */
-export type AnimationMode = 'skeleton' | 'transform';
+/** skeleton：驱动蒙皮骨骼；node：驱动模型中的普通节点；transform：驱动模型根节点。 */
+export type AnimationMode = 'skeleton' | 'node' | 'transform';
 
 export interface AnimationPlan {
   action: AnimationAction;
@@ -10,6 +10,10 @@ export interface AnimationPlan {
   loop: boolean;
   speed: number;
   boneKeywords: string[];
+  /** node 模式下用于匹配节点名称的关键词。 */
+  nodeKeywords?: string[];
+  /** 用户在界面中指定的节点 UUID；优先于 nodeKeywords。 */
+  targetNodeId?: string;
   /** 生成该动画计划时依据的骨架结构版本。 */
   structureVersion?: number;
   message?: string;
@@ -91,6 +95,7 @@ export function createDefaultTuning(): AnimationTuning {
 
 /** glTF 场景节点信息（保留局部位姿，供动画生成与后续大模型解析使用）。 */
 export interface ModelNodeInfo {
+  id: string;
   name: string;
   type: string;
   parent: string | null;

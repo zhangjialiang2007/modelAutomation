@@ -1,6 +1,7 @@
 import { parsePrompt, parseSkeletonDescription } from './animation';
 import type {
   AnimationAction,
+  AnimationMode,
   AnimationPlan,
   ModelInfo,
   SkeletonPlan,
@@ -9,6 +10,7 @@ import type {
 } from './types';
 
 const VALID_ACTIONS: AnimationAction[] = ['wave', 'walk', 'run', 'jump', 'turn', 'idle', 'stop'];
+const VALID_MODES: AnimationMode[] = ['skeleton', 'node', 'transform'];
 const VALID_ROLES: SkeletonRole[] = ['hips', 'spine', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -93,11 +95,12 @@ export async function requestAnimationPlan(
     return {
       ...fallback,
       ...(data.action && VALID_ACTIONS.includes(data.action) ? { action: data.action } : {}),
-      ...(data.mode === 'skeleton' || data.mode === 'transform' ? { mode: data.mode } : {}),
+      ...(data.mode && VALID_MODES.includes(data.mode) ? { mode: data.mode } : {}),
       ...(typeof data.duration === 'number' ? { duration: data.duration } : {}),
       ...(typeof data.loop === 'boolean' ? { loop: data.loop } : {}),
       ...(typeof data.speed === 'number' ? { speed: data.speed } : {}),
       ...(Array.isArray(data.boneKeywords) ? { boneKeywords: data.boneKeywords } : {}),
+      ...(Array.isArray(data.nodeKeywords) ? { nodeKeywords: data.nodeKeywords } : {}),
       ...(data.message ? { message: data.message } : {}),
       structureVersion: structure?.version,
       source: 'remote',

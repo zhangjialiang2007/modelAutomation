@@ -30,8 +30,20 @@ function detectAction(text: string): AnimationAction {
   return 'idle';
 }
 
-/** 挥手/行走/跑步属于骨骼动作；跳跃/转身/待机是整体位移或旋转。 */
-function modeFor(action: AnimationAction): AnimationMode {
+const NODE_HINT_PATTERN = /节点|关节|转轴|铰链|部件|齿轮|叶片|尾巴|tail|joint|pivot|hinge|part/i;
+
+function nodeKeywordsFor(text: string): string[] {
+  const keywords: string[] = [];
+  if (/尾巴|tail/i.test(text)) keywords.push('tail', '尾巴');
+  if (/关节|转轴|铰链|joint|pivot|hinge/i.test(text)) keywords.push('joint', 'pivot', '转轴', '关节');
+  if (/齿轮|叶片|部件|part/i.test(text)) keywords.push('gear', 'part', '齿轮', '叶片', '部件');
+  if (/节点|node/i.test(text)) keywords.push('node', '节点');
+  return keywords.length ? keywords : ['joint', 'pivot', '转轴', '关节'];
+}
+
+/** 描述里出现节点/关节等线索时驱动普通节点；其余沿用骨骼或整体变换规则。 */
+function modeFor(action: AnimationAction, text: string): AnimationMode {
+  if (NODE_HINT_PATTERN.test(text)) return 'node';
   return action === 'wave' || action === 'walk' || action === 'run' ? 'skeleton' : 'transform';
 }
 
@@ -65,14 +77,16 @@ export function parsePrompt(prompt: string): AnimationPlan {
 
   const loop = /循环|一直|重复|loop|repeat/i.test(text) || action === 'walk' || action === 'run';
 
+  const mode = modeFor(action, text);
   return {
     action,
-    mode: modeFor(action),
+    mode,
     duration,
     loop,
     speed,
     boneKeywords: keywordsFor(action),
-    message: `已识别动作：${ACTION_LABELS[action]}`,
+    ...(mode === 'node' ? { nodeKeywords: nodeKeywordsFor(text) } : {}),
+    message: `已识别动作：${ACTION_LABELS[action]}${mode === 'node' ? '（节点）' : ''}`,
   };
 }
 
@@ -333,6 +347,8 @@ function parentSpaceAxis(bone: THREE.Bone, mode: AxisMode): THREE.Vector3 {
 export interface ClipContext {
   root: THREE.Object3D;
   bones: THREE.Bone[];
+  /** 当前模型中可供节点动画选择的普通节点。 */
+  nodeObjects: THREE.Object3D[];
   /** SkinnedMesh.skeleton 引用的骨骼 uuid 集合。 */
   skinnedBoneIds: Set<string>;
   initialPosition: THREE.Vector3;
@@ -349,7 +365,7 @@ export function createGeneratedClip(
   context: ClipContext,
   tuning: AnimationTuning = createDefaultTuning(),
 ): THREE.AnimationClip | null {
-  const { root, bones, skinnedBoneIds, initialPosition, initialQuaternion } = context;
+  const { root, bones, nodeObjects, skinnedBoneIds, initialPosition, initialQuaternion } = context;
   if (plan.action === 'stop') return null;
 
   const times = makeTimes(plan.duration);
@@ -400,6 +416,25 @@ export function createGeneratedClip(
     addTrack(new THREE.VectorKeyframeTrack(`${rootId}.position`, times, values));
   };
 
+  const addNodeRotation = (node: THREE.Object3D, axis: THREE.Vector3, angleAt: (p: number) => number): void => {
+    const rest = node.quaternion.clone();
+    const values: number[] = [];
+    for (const time of times) {
+      const quaternion = new THREE.Quaternion().setFromAxisAngle(axis, angleAt(progress(time))).multiply(rest);
+      values.push(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+    }
+    addTrack(new THREE.QuaternionKeyframeTrack(`${node.uuid}.quaternion`, times, values));
+  };
+
+  const addNodePosition = (node: THREE.Object3D, offsetAt: (p: number) => number): void => {
+    const rest = node.position.clone();
+    const values: number[] = [];
+    for (const time of times) {
+      values.push(rest.x, rest.y + offsetAt(progress(time)), rest.z);
+    }
+    addTrack(new THREE.VectorKeyframeTrack(`${node.uuid}.position`, times, values));
+  };
+
   /** 优先选择真正参与蒙皮的骨骼，并按反馈的左右偏好排序。 */
   const selectBones = (pattern: RegExp, limit: number): THREE.Bone[] => {
     const matched = bones.filter((bone) => pattern.test(bone.name));
@@ -411,10 +446,42 @@ export function createGeneratedClip(
       .slice(0, limit);
   };
 
+  /** 节点动画优先使用界面指定节点，其次按名称关键词匹配。 */
+  const selectNode = (): THREE.Object3D | null => {
+    if (plan.targetNodeId) {
+      return nodeObjects.find((node) => node.uuid === plan.targetNodeId) ?? null;
+    }
+    const keywords = plan.nodeKeywords ?? [];
+    if (!keywords.length) return null;
+    const pattern = new RegExp(keywords.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
+    const candidates = nodeObjects.filter((node) => pattern.test(node.name) && node !== root);
+    return candidates[0] ?? null;
+  };
+
   /** 把手臂静态抬升角度叠加到绑定姿态上。 */
   const armRest = (bone: THREE.Bone, axis: THREE.Vector3): THREE.Quaternion =>
     new THREE.Quaternion().setFromAxisAngle(axis, tuning.lift).multiply(bone.quaternion);
 
+  if (plan.mode === 'node') {
+    const node = selectNode();
+    if (!node) return null;
+    if (plan.action === 'jump') {
+      addNodePosition(node, (p) => Math.sin(p * Math.PI) * 0.7 * tuning.amplitude);
+    } else {
+      const axis = plan.action === 'turn'
+        ? new THREE.Vector3(0, 1, 0)
+        : plan.action === 'wave'
+          ? new THREE.Vector3(0, 0, 1)
+          : new THREE.Vector3(1, 0, 0);
+      const angle = (p: number): number => {
+        if (plan.action === 'turn') return p * Math.PI * 2 * tuning.amplitude;
+        if (plan.action === 'idle') return Math.sin(p * Math.PI * 2) * 0.05 * tuning.amplitude;
+        const frequency = plan.action === 'run' ? Math.PI * 6 : Math.PI * 4;
+        return Math.sin(p * frequency) * 0.5 * tuning.amplitude;
+      };
+      addNodeRotation(node, axis, angle);
+    }
+  } else {
   switch (plan.action) {
     case 'wave': {
       const arm =
@@ -462,6 +529,7 @@ export function createGeneratedClip(
       addRootRotation((p) => Math.sin(p * Math.PI * 2) * 0.05 * tuning.amplitude);
       break;
     }
+  }
   }
 
   if (tracks.length === 0) return null;

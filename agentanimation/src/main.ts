@@ -84,7 +84,10 @@ const skeletonElements: TabElements & { verifyBtn: HTMLButtonElement } = {
   progressFill: query('#skeletonProgressFill'),
 };
 
-const animationElements: TabElements & { useSkeletonResultBtn: HTMLButtonElement } = {
+const animationElements: TabElements & {
+  useSkeletonResultBtn: HTMLButtonElement;
+  nodeTargetSelect: HTMLSelectElement;
+} = {
   modelState: query('#animationModelState'),
   fileInput: query<HTMLInputElement>('#animationFileInput'),
   dropZone: query('#animationDropZone'),
@@ -97,6 +100,7 @@ const animationElements: TabElements & { useSkeletonResultBtn: HTMLButtonElement
   actionBtn: query<HTMLButtonElement>('#animationBtn'),
   resetBtn: query<HTMLButtonElement>('#resetTuningBtn'),
   useSkeletonResultBtn: query<HTMLButtonElement>('#useSkeletonResultBtn'),
+  nodeTargetSelect: query<HTMLSelectElement>('#nodeTargetSelect'),
   state: query('#animationState'),
   status: query('#animationStatus'),
   progress: query('#animationProgress'),
@@ -220,6 +224,7 @@ function updateUI(): void {
   animationElements.modelState.textContent = animation.sourceBytes ? '已就绪' : '等待文件';
   animationElements.useSkeletonResultBtn.disabled = !states.skeleton.processedBytes || busy;
   animationElements.input.disabled = !canAnimate || busy;
+  animationElements.nodeTargetSelect.disabled = !canAnimate || busy;
   animationElements.actionBtn.disabled = !canAnimate || busy;
   animationElements.actionBtn.textContent = animation.animationResult ? '应用改进' : '生成动画';
   animationElements.resetBtn.disabled = !animation.animationResult || busy;
@@ -300,6 +305,18 @@ function renderActiveInfo(): void {
   renderModelInfo(currentState().modelInfo);
 }
 
+function renderNodeTargets(): void {
+  const info = states.animation.modelInfo;
+  animationElements.nodeTargetSelect.innerHTML = '<option value="">自动匹配节点名称</option>';
+  if (!info) return;
+  for (const node of info.nodes) {
+    const option = document.createElement('option');
+    option.value = node.id;
+    option.textContent = `${node.name} · ${node.type}`;
+    animationElements.nodeTargetSelect.append(option);
+  }
+}
+
 async function loadModelIntoViewer(tab: TabName): Promise<void> {
   const state = states[tab];
   const bytes = state.processedBytes ?? state.sourceBytes;
@@ -314,6 +331,7 @@ async function loadModelIntoViewer(tab: TabName): Promise<void> {
   await viewer.loadFromFile(file);
   state.modelInfo = viewer.getInfo();
   state.structure = viewer.getStructure();
+  if (tab === 'animation') renderNodeTargets();
   viewportHint.hidden = true;
   viewer.showSkeleton(tab === 'skeleton');
   renderActiveInfo();
@@ -569,6 +587,12 @@ animationElements.form.addEventListener('submit', (event) => {
       state.tuning = outcome.tuning;
       if (!outcome.message.startsWith('未识别')) feedback = outcome.message;
     }
+    const selectedNodeId = animationElements.nodeTargetSelect.value;
+    if (selectedNodeId) {
+      plan.mode = 'node';
+      plan.targetNodeId = selectedNodeId;
+      plan.nodeKeywords = [];
+    }
     plan.structureVersion = structure.version;
 
     const result = await viewer.generateAnimation(plan, state.tuning, (step, percent) =>
@@ -581,7 +605,7 @@ animationElements.form.addEventListener('submit', (event) => {
         structureVersion: structure.version,
         stale: false,
       };
-      const kind = plan.mode === 'skeleton' ? '骨骼动画' : '整体变换';
+      const kind = plan.mode === 'skeleton' ? '骨骼动画' : plan.mode === 'node' ? '节点动画' : '整体变换';
       currentAction.textContent = `${ACTION_LABELS[plan.action]} · ${plan.duration} 秒 · ${kind}`;
       await captureProcessed('animation', true);
       setStatus(

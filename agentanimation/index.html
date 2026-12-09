@@ -131,9 +131,13 @@
                 <textarea
                   id="animationInput"
                   rows="3"
-                  placeholder="例如：挥手 3 秒，慢一点，循环"
+                  placeholder="例如：旋转关节1 3 秒；或：挥手 3 秒，慢一点，循环"
                   disabled
                 ></textarea>
+                <label class="hint" for="nodeTargetSelect">节点动画目标（可选）</label>
+                <select id="nodeTargetSelect" disabled>
+                  <option value="">自动匹配节点名称</option>
+                </select>
                 <p class="tuning-status" id="animationStatus">载入带骨架的模型后输入动作描述</p>
                 <div class="action-row">
                   <button id="animationBtn" class="primary" type="submit" disabled>生成动画</button>
