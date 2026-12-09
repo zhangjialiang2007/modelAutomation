@@ -30,95 +30,142 @@
         </section>
 
         <aside class="sidebar">
-          <section class="panel">
-            <div class="panel-heading">
-              <h2>1. 载入模型</h2>
-              <span id="modelState" class="badge">等待文件</span>
-            </div>
-            <label class="drop-zone" id="dropZone" for="fileInput">
-              <input
-                id="fileInput"
-                type="file"
-                accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
-                hidden
-              />
-              <span class="drop-title">拖放模型到这里</span>
-              <span class="drop-subtitle">或点击选择文件</span>
-            </label>
-            <p class="hint">.glb 最稳妥；.gltf 若有外部贴图或 .bin，请先打包为单文件。</p>
-          </section>
-
           <div class="tab-bar" role="tablist">
             <button class="tab active" type="button" role="tab" data-tab="skeleton" aria-selected="true">
-              骨架结构
+              创建骨骼结构
             </button>
             <button class="tab" type="button" role="tab" data-tab="animation" aria-selected="false">
-              动画
+              生成骨骼动画
             </button>
           </div>
 
-          <section class="panel step-panel" id="skeletonPanel" data-panel="skeleton">
-            <div class="panel-heading">
-              <h2>2. 根据描述构建骨骼结构</h2>
-              <span id="structureState" class="badge">未构建</span>
+          <section class="step-panel" id="skeletonPanel" data-panel="skeleton">
+            <div class="panel">
+              <div class="panel-heading">
+                <h2>1. 输入模型</h2>
+                <span id="skeletonModelState" class="badge">等待文件</span>
+              </div>
+              <label class="drop-zone" id="skeletonDropZone" for="skeletonFileInput">
+                <input
+                  id="skeletonFileInput"
+                  type="file"
+                  accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                  hidden
+                />
+                <span class="drop-title">拖放模型到这里</span>
+                <span class="drop-subtitle">或点击选择文件</span>
+              </label>
+              <p class="hint">此页只处理骨骼结构；.glb 最稳妥，.gltf 请打包为单文件。</p>
             </div>
-            <form id="skeletonForm" class="prompt-form">
-              <textarea
-                id="skeletonInput"
-                rows="3"
-                placeholder="例如：为挥手构建手臂骨骼；生成后可继续输入改进意见"
-                disabled
-              ></textarea>
-              <p class="tuning-status" id="structureStatus">描述动作或骨骼位置，系统会先构建骨架并可视化</p>
+
+            <section class="panel step-panel">
+              <div class="panel-heading">
+                <h2>2. 处理模型 · 创建骨骼结构</h2>
+                <span id="structureState" class="badge">未构建</span>
+              </div>
+              <form id="skeletonForm" class="prompt-form">
+                <textarea
+                  id="skeletonInput"
+                  rows="3"
+                  placeholder="例如：人形；或：猫已有头部，补全四肢和尾巴"
+                  disabled
+                ></textarea>
+                <p class="tuning-status" id="structureStatus">载入模型后输入骨骼结构描述</p>
+                <div class="action-row">
+                  <button id="skeletonBtn" class="primary" type="submit" disabled>构建骨架</button>
+                  <button id="resetStructureBtn" class="ghost" type="button" disabled>重建骨架</button>
+                  <button id="verifyBuildBtn" class="ghost" type="button" disabled>验证接口构建</button>
+                </div>
+              </form>
+              <div class="progress-wrap" id="skeletonProgress" hidden>
+                <div class="progress-label">
+                  <span id="skeletonProgressStep">准备中…</span>
+                  <span id="skeletonProgressPercent">0%</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" id="skeletonProgressFill"></div>
+                </div>
+              </div>
+            </section>
+
+            <div class="panel">
+              <div class="panel-heading">
+                <h2>3. 保存新模型</h2>
+                <span id="skeletonSaveState" class="badge">未保存</span>
+              </div>
+              <p class="hint" id="skeletonSaveHint">骨架结构就绪后，可下载带骨骼、无动画的 GLB。</p>
               <div class="action-row">
-                <button id="skeletonBtn" class="primary" type="submit" disabled>构建骨架</button>
-                <button id="resetStructureBtn" class="ghost" type="button" disabled>重建骨架</button>
-                <button id="verifyBuildBtn" class="ghost" type="button" disabled>验证接口构建</button>
-              </div>
-            </form>
-            <div class="progress-wrap" id="skeletonProgress" hidden>
-              <div class="progress-label">
-                <span id="skeletonProgressStep">准备中…</span>
-                <span id="skeletonProgressPercent">0%</span>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill" id="skeletonProgressFill"></div>
+                <button id="skeletonSaveBtn" class="ghost" type="button" disabled>下载骨骼结构 GLB</button>
               </div>
             </div>
           </section>
 
-          <section class="panel step-panel" id="animationPanel" data-panel="animation" hidden>
-            <div class="panel-heading">
-              <h2>3. 根据描述生成骨骼动画</h2>
-              <span id="animationState" class="badge">等待骨架</span>
-            </div>
-            <form id="animationForm" class="prompt-form">
-              <textarea
-                id="animationInput"
-                rows="3"
-                placeholder="例如：挥手 3 秒，慢一点，循环；生成后可继续输入改进意见"
-                disabled
-              ></textarea>
-              <p class="tuning-status" id="animationStatus">需要先完成骨架结构构建</p>
+          <section class="step-panel" id="animationPanel" data-panel="animation" hidden>
+            <div class="panel">
+              <div class="panel-heading">
+                <h2>1. 输入模型</h2>
+                <span id="animationModelState" class="badge">等待文件</span>
+              </div>
+              <label class="drop-zone" id="animationDropZone" for="animationFileInput">
+                <input
+                  id="animationFileInput"
+                  type="file"
+                  accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+                  hidden
+                />
+                <span class="drop-title">拖放模型到这里</span>
+                <span class="drop-subtitle">或点击选择文件</span>
+              </label>
+              <p class="hint">此页只生成动画；模型需要已有骨骼或接收骨架页输出。</p>
               <div class="action-row">
-                <button id="animationBtn" class="primary" type="submit" disabled>生成动画</button>
-                <button id="resetTuningBtn" class="ghost" type="button" disabled>重置改进</button>
+                <button id="useSkeletonResultBtn" class="ghost" type="button" disabled>使用骨架页结果</button>
               </div>
-            </form>
-            <div class="progress-wrap" id="animationProgress" hidden>
-              <div class="progress-label">
-                <span id="animationProgressStep">准备中…</span>
-                <span id="animationProgressPercent">0%</span>
+            </div>
+
+            <section class="panel step-panel">
+              <div class="panel-heading">
+                <h2>2. 处理模型 · 生成骨骼动画</h2>
+                <span id="animationState" class="badge">等待模型</span>
               </div>
-              <div class="progress-track">
-                <div class="progress-fill" id="animationProgressFill"></div>
+              <form id="animationForm" class="prompt-form">
+                <textarea
+                  id="animationInput"
+                  rows="3"
+                  placeholder="例如：挥手 3 秒，慢一点，循环"
+                  disabled
+                ></textarea>
+                <p class="tuning-status" id="animationStatus">载入带骨架的模型后输入动作描述</p>
+                <div class="action-row">
+                  <button id="animationBtn" class="primary" type="submit" disabled>生成动画</button>
+                  <button id="resetTuningBtn" class="ghost" type="button" disabled>重置改进</button>
+                </div>
+              </form>
+              <div class="progress-wrap" id="animationProgress" hidden>
+                <div class="progress-label">
+                  <span id="animationProgressStep">准备中…</span>
+                  <span id="animationProgressPercent">0%</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" id="animationProgressFill"></div>
+                </div>
+              </div>
+            </section>
+
+            <div class="panel">
+              <div class="panel-heading">
+                <h2>3. 保存新模型</h2>
+                <span id="animationSaveState" class="badge">未保存</span>
+              </div>
+              <p class="hint" id="animationSaveHint">动画生成后，可下载包含动画的 GLB。</p>
+              <div class="action-row">
+                <button id="animationSaveBtn" class="ghost" type="button" disabled>下载动画 GLB</button>
               </div>
             </div>
           </section>
 
           <section class="panel">
             <div class="panel-heading">
-              <h2>模型信息</h2>
+              <h2>当前模型信息</h2>
               <span id="boneCount" class="badge">0 骨骼</span>
             </div>
             <div class="info-grid">

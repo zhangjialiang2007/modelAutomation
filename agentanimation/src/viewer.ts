@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { applyStructureFeedback, createGeneratedClip, describeRoles } from './animation';
 import { buildAutoRig } from './autorig';
@@ -101,6 +102,7 @@ export class ModelViewer {
   private modelScale = 1;
   private bones: THREE.Bone[] = [];
   private clips: THREE.AnimationClip[] = [];
+  private generatedClip: THREE.AnimationClip | null = null;
   private nodes: ModelNodeInfo[] = [];
   private boneDetails: ModelBoneInfo[] = [];
   private skins: ModelSkinInfo[] = [];
@@ -356,6 +358,9 @@ export class ModelViewer {
 
     this.mixer = new THREE.AnimationMixer(root);
     this.collectModelInfo(root, clips);
+    if (this.skeletonReady) {
+      this.structure = this.createStructure(1, 'model', '模型自带骨架');
+    }
 
     // 记录可用于自动蒙皮的原始网格，重建骨架时据此恢复。
     root.traverse((object) => {
@@ -622,6 +627,7 @@ export class ModelViewer {
 
     report('应用动画', 88);
     await nextFrame();
+    this.generatedClip = clip;
     this.mixer.timeScale = plan.speed;
     const action = this.mixer.clipAction(clip);
     action.setLoop(plan.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
@@ -634,6 +640,28 @@ export class ModelViewer {
 
   getStructure(): SkeletonStructure | null {
     return this.structure;
+  }
+
+  /** 导出当前模型；动画页会把刚生成的动作一并写入 GLB。 */
+  async exportGlb(includeAnimation: boolean): Promise<ArrayBuffer> {
+    if (!this.modelRoot) throw new Error('请先载入模型');
+    const root = this.modelRoot;
+    const exporter = new GLTFExporter();
+    const clips = includeAnimation && this.generatedClip ? [this.generatedClip] : [];
+    return new Promise<ArrayBuffer>((resolve, reject) => {
+      exporter.parse(
+        root,
+        (output) => resolve(output as ArrayBuffer),
+        (error) => reject(error instanceof Error ? error : new Error('导出 GLB 失败')),
+        { binary: true, onlyVisible: false, animations: clips, embedImages: true },
+      );
+    });
+  }
+
+  /** 清空当前视口，使两个 Tab 的模型互不干扰。 */
+  clear(): void {
+    this.clearModel();
+    this.sourceGltfBuffer = null;
   }
 
   /** 在骨架结构 Tab 中显示骨骼层级，模型保持绑定姿态。 */
@@ -724,6 +752,7 @@ export class ModelViewer {
 
     this.bones = [];
     this.clips = [];
+    this.generatedClip = null;
     this.nodes = [];
     this.boneDetails = [];
     this.skins = [];

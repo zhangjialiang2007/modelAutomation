@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>面部骨骼动画演示 · glTF/GLB</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #10141b; color: #e8edf5;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+  #app { position: relative; width: 100vw; height: 100vh; }
+  #canvas-wrap { position: absolute; inset: 0; }
+  canvas { display: block; }
+
+  .panel { position: absolute; background: rgba(20, 26, 36, .86); border: 1px solid rgba(255,255,255,.12);
+    border-radius: 12px; backdrop-filter: blur(8px); box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+  #info { left: 24px; top: 24px; max-width: 380px; padding: 18px 20px; }
+  #info h1 { margin: 0 0 8px; font-size: 19px; font-weight: 600; letter-spacing: .5px; }
+  #info p { margin: 6px 0 0; font-size: 13px; line-height: 1.65; color: #aab7cc; }
+  #info .flow { margin-top: 12px; font-size: 12px; color: #7fe3c4; letter-spacing: .3px; }
+
+  #controls { left: 24px; bottom: 24px; padding: 14px 16px; display: flex; align-items: center;
+    gap: 10px; flex-wrap: wrap; max-width: calc(100vw - 48px); }
+  button { background: #2a3548; color: #e8edf5; border: 1px solid #42516b; border-radius: 8px;
+    padding: 8px 14px; font-size: 13px; cursor: pointer; transition: .15s; }
+  button:hover { background: #36455e; }
+  button.active { background: #1f7a64; border-color: #29a587; }
+  label { font-size: 12px; color: #aab7cc; display: flex; align-items: center; gap: 8px; }
+  input[type=range] { width: 120px; accent-color: #29a587; }
+
+  #status { position: absolute; right: 24px; top: 24px; padding: 10px 14px; font-size: 12px; color: #9fb3cd; }
+  #status a { color: #7fe3c4; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #29a587;
+    margin-right: 6px; vertical-align: middle; }
+  .hint { position: absolute; right: 24px; bottom: 24px; font-size: 12px; color: #63738c; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="canvas-wrap"></div>
+
+  <div id="info" class="panel">
+    <h1>面部骨骼动画生成流程</h1>
+    <p>① 采集面部点云 → ② 点云重建三角网格并导出 GLB → ③ 创建节点 / 骨骼 / 蒙皮 / 动画</p>
+    <p>当前画面为最终产物 <b>face_animated.glb</b>：下颌开合 + 左右眼球转动，2 秒循环。</p>
+    <div class="flow">拖拽旋转视角 · 滚轮缩放 · 右键平移</div>
+  </div>
+
+  <div id="status" class="panel"><span class="dot"></span>正在加载模型…</div>
+
+  <div id="controls" class="panel">
+    <button id="btnPlay">暂停</button>
+    <button id="btnBone">显示骨骼</button>
+    <button id="btnRotate" class="active">自动旋转</button>
+    <label>速度 <input id="speed" type="range" min="0.2" max="3" step="0.1" value="1" /></label>
+    <button id="btnReset">重置视角</button>
+  </div>
+
+  <div class="hint">录屏提示：Windows 按 Win+G 打开 Xbox 游戏栏录制此窗口</div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const wrap = document.getElementById('canvas-wrap');
+const status = document.getElementById('status');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x10141b);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 100);
+const homePosition = new THREE.Vector3(0.15, 0.1, 3.4);
+camera.position.copy(homePosition);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+wrap.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 1.2;
+controls.target.set(0, 0, 0);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const key = new THREE.DirectionalLight(0xffffff, 1.5);
+key.position.set(1.5, 2, 3);
+scene.add(key);
+const fill = new THREE.DirectionalLight(0x88bbff, 0.55);
+fill.position.set(-2, -0.5, 1.5);
+scene.add(fill);
+
+let mixer, action, skeletonHelper, model;
+const clock = new THREE.Clock();
+
+new GLTFLoader().load(
+  'output/face_animated.glb',
+  gltf => {
+    model = gltf.scene;
+    model.position.z = -0.35;                 // 把模型移到画面中心
+    scene.add(model);
+
+    skeletonHelper = new THREE.SkeletonHelper(model);
+    skeletonHelper.material.color.set(0x29a587);
+    skeletonHelper.visible = false;
+    scene.add(skeletonHelper);
+
+    mixer = new THREE.AnimationMixer(model);
+    action = mixer.clipAction(gltf.animations[0]);
+    action.play();
+
+    status.innerHTML = '<span class="dot"></span>GLB 加载成功 · 动画播放中';
+  },
+  undefined,
+  error => {
+    console.error(error);
+    status.innerHTML = '加载失败。请通过本地服务打开，或直接用 <a href="https://gltf-viewer.donmccurdy.com/" target="_blank">在线 glTF Viewer</a> 载入 GLB。';
+  }
+);
+
+const btnPlay = document.getElementById('btnPlay');
+btnPlay.onclick = () => {
+  if (!action) return;
+  action.paused = !action.paused;
+  btnPlay.textContent = action.paused ? '播放' : '暂停';
+};
+
+const btnBone = document.getElementById('btnBone');
+btnBone.onclick = () => {
+  if (!skeletonHelper) return;
+  skeletonHelper.visible = !skeletonHelper.visible;
+  btnBone.classList.toggle('active', skeletonHelper.visible);
+};
+
+const btnRotate = document.getElementById('btnRotate');
+btnRotate.onclick = () => {
+  controls.autoRotate = !controls.autoRotate;
+  btnRotate.classList.toggle('active', controls.autoRotate);
+};
+
+document.getElementById('speed').oninput = e => {
+  if (mixer) mixer.timeScale = parseFloat(e.target.value);
+};
+
+document.getElementById('btnReset').onclick = () => {
+  camera.position.copy(homePosition);
+  controls.target.set(0, 0, 0);
+  controls.update();
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
