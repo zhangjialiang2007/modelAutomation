@@ -84,6 +84,8 @@ export interface SkeletonStructure {
   preferredArm: 'auto' | 'left' | 'right';
   /** 累计的手臂位置偏移（相对首次构建，单位为模型尺度比例）。 */
   armOffset: [number, number];
+  /** 累计的大腿/小腿长度倍率；1 表示首次构建时的长度。 */
+  legScale?: [number, number];
   message: string;
 }
 

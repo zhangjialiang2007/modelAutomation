@@ -5,7 +5,6 @@ import {
   applyFeedback,
   describeRoles,
   isActionRequest,
-  parseSkeletonDescription,
 } from './animation';
 import {
   createDefaultTuning,
@@ -144,6 +143,8 @@ interface WorkflowState {
   modelInfo: ModelInfo | null;
   structure: SkeletonStructure | null;
   skeletonPlan: SkeletonPlan | null;
+  /** 上一次实际提交的骨骼描述，用于识别描述是否被修改。 */
+  lastSkeletonDescription: string;
   animationResult: AnimationStageResult | null;
   tuning: AnimationTuning;
   savedName: string;
@@ -157,6 +158,7 @@ function createWorkflow(): WorkflowState {
     modelInfo: null,
     structure: null,
     skeletonPlan: null,
+    lastSkeletonDescription: '',
     animationResult: null,
     tuning: createDefaultTuning(),
     savedName: '',
@@ -189,12 +191,24 @@ function setProgress(which: TabName, step: string, percent: number): void {
   el.progress.hidden = false;
 }
 
+const SKELETON_REFINEMENT_PATTERN =
+  /增加|添加|再加|补充|补上|高一点|低一点|抬高|放低|向外|向内|收拢|分开|优先|重置|恢复默认|换.*手|腿.*(变短|缩短|变长|加长|短一点|长一点)/;
+
+/** 是否是针对已构建骨架的局部调整，而不是重新构建。 */
+function isSkeletonRefinementRequest(text: string): boolean {
+  return SKELETON_REFINEMENT_PATTERN.test(text);
+}
+
+/** 从描述中读取显式绑定的 T/A 姿势，未写明时返回 null。 */
+function poseFromSkeletonDescription(text: string): 'T' | 'A' | null {
+  if (/a\s*姿|a\s*pose/i.test(text)) return 'A';
+  if (/t\s*姿|t\s*pose/i.test(text)) return 'T';
+  return null;
+}
+
 /** 骨架步骤的输入分类：明确的改进词走增量，其余含结构意图的描述走构建。 */
 function isSkeletonBuildRequest(text: string): boolean {
-  const refinement = /增加|添加|再加|补充|补上|高一点|低一点|抬高|放低|向外|向内|收拢|分开|优先|重置|恢复默认|换.*手/.test(
-    text,
-  );
-  if (refinement) return false;
+  if (isSkeletonRefinementRequest(text)) return false;
   return isActionRequest(text) || /构建|创建|生成|建立|骨骼|骨架|头|手|臂|腿|脚|肩|腰/.test(text);
 }
 
@@ -370,10 +384,12 @@ async function loadFile(file: File, tab: TabName): Promise<void> {
     state.processedBytes = null;
     state.structure = null;
     state.skeletonPlan = null;
+    state.lastSkeletonDescription = '';
     state.animationResult = null;
     state.tuning = createDefaultTuning();
     state.savedName = '';
     elements[tab].input.value = '';
+    if (tab === 'skeleton') syncSkeletonDescriptionWithPose();
     currentAction.textContent = '—';
     activeTab = tab;
     tabButtons.forEach((button) => {
@@ -491,19 +507,33 @@ skeletonElements.form.addEventListener('submit', (event) => {
   const state = states.skeleton;
   if (!text || !state.modelInfo) return;
   const info = state.modelInfo;
-  const bindPose = skeletonElements.poseSelect.value === 'A' ? 'A' : 'T';
+  const textPose = poseFromSkeletonDescription(text);
+  const bindPose = textPose ?? (skeletonElements.poseSelect.value === 'A' ? 'A' : 'T');
+  if (textPose) skeletonElements.poseSelect.value = textPose;
 
   void runTask(async () => {
     setProgress('skeleton', `准备 ${bindPose} 姿势绑定基准`, 8);
-    const isNew = !state.structure || isSkeletonBuildRequest(text) || state.skeletonPlan?.bindPose !== bindPose;
+    const descriptionChanged = Boolean(
+      state.structure && state.lastSkeletonDescription && state.lastSkeletonDescription !== text,
+    );
+    const isNew =
+      !state.structure ||
+      isSkeletonBuildRequest(text) ||
+      Boolean(state.skeletonPlan && state.skeletonPlan.bindPose !== bindPose) ||
+      (descriptionChanged && !isSkeletonRefinementRequest(text));
     if (isNew) {
       const plan = await requestSkeletonPlan(text, info);
       plan.bindPose = bindPose;
       plan.roles = [...HUMANOID_SKELETON_ROLES];
       plan.constraints = { keepHeadOnSpine: true, preferFullSkeleton: true };
       state.skeletonPlan = plan;
-      const result = await viewer.buildSkeleton(plan, (step, percent) => setProgress('skeleton', step, percent));
+      const result = await viewer.buildSkeleton(
+        plan,
+        (step, percent) => setProgress('skeleton', step, percent),
+        Boolean(state.structure),
+      );
       state.structure = result.structure;
+      if (state.structure) state.lastSkeletonDescription = text;
       setStatus(
         state.structure ? `骨架结构已构建：${state.structure.message}` : result.reason ?? '骨架构建失败',
         !state.structure,
@@ -511,6 +541,7 @@ skeletonElements.form.addEventListener('submit', (event) => {
     } else {
       const result = await viewer.refineSkeleton(text, (step, percent) => setProgress('skeleton', step, percent));
       state.structure = result.structure;
+      if (result.changed) state.lastSkeletonDescription = text;
       setStatus(
         result.reason ?? (result.changed ? `${result.message}；已更新骨架结构` : result.message),
         Boolean(result.reason),
@@ -529,12 +560,25 @@ skeletonElements.form.addEventListener('submit', (event) => {
 skeletonElements.resetBtn.addEventListener('click', () => {
   const state = states.skeleton;
   if (!state.modelInfo) return;
+  const text = skeletonElements.input.value.trim() || '人形，T 姿势';
+  const textPose = poseFromSkeletonDescription(text);
+  const bindPose = textPose ?? (skeletonElements.poseSelect.value === 'A' ? 'A' : 'T');
+  if (textPose) skeletonElements.poseSelect.value = textPose;
   void runTask(async () => {
-    setProgress('skeleton', '重建骨架结构', 8);
-    const plan = state.skeletonPlan ?? parseSkeletonDescription('构建完整骨架');
-    plan.bindPose = skeletonElements.poseSelect.value === 'A' ? 'A' : 'T';
-    const result = await viewer.buildSkeleton(plan, (step, percent) => setProgress('skeleton', step, percent));
+    setProgress('skeleton', '按当前描述重建骨架结构', 8);
+    // 重建时重新读取对话框，确保修改后的描述真正生效。
+    const plan = await requestSkeletonPlan(text, state.modelInfo!);
+    plan.bindPose = bindPose;
+    plan.roles = [...HUMANOID_SKELETON_ROLES];
+    plan.constraints = { keepHeadOnSpine: true, preferFullSkeleton: true };
+    state.skeletonPlan = plan;
+    const result = await viewer.buildSkeleton(
+      plan,
+      (step, percent) => setProgress('skeleton', step, percent),
+      true,
+    );
     state.structure = result.structure;
+    if (state.structure) state.lastSkeletonDescription = text;
     setStatus(
       state.structure ? `骨架已重建：v${state.structure.version}` : result.reason ?? '骨架构建失败',
       !state.structure,
@@ -550,7 +594,9 @@ skeletonElements.verifyBtn.addEventListener('click', () => {
     setStatus('正在调用正式骨骼构建接口…');
     const meshes = viewer.getMeshInputs();
     if (!meshes.length) throw new Error('当前模型没有可导出的网格');
-    const description = skeletonElements.input.value.trim() || '人形';
+    const description = skeletonElements.input.value.trim() || '人形，T 姿势';
+    const textPose = poseFromSkeletonDescription(description);
+    if (textPose) skeletonElements.poseSelect.value = textPose;
     const result = await requestSkeletonBuild(description, meshes, viewer.getCompletionPayload());
     const report = result.report as { validation?: { passed?: boolean } };
     if (!report.validation?.passed) throw new Error('正式接口校验未通过，未返回可渲染的 GLB');
@@ -562,6 +608,7 @@ skeletonElements.verifyBtn.addEventListener('click', () => {
     state.modelName = 'skeleton-verify.glb';
     await loadModelIntoViewer('skeleton');
     state.structure = viewer.getStructure();
+    if (state.structure) state.lastSkeletonDescription = description;
     await captureProcessed('skeleton', false);
     setStatus(`${result.message}；已载入 ${state.modelInfo?.bones.length ?? 0} 根骨骼，可直接检查绑定姿态`);
   });
@@ -577,6 +624,7 @@ animationElements.useSkeletonResultBtn.addEventListener('click', () => {
     state.processedBytes = null;
     state.structure = null;
     state.skeletonPlan = null;
+    state.lastSkeletonDescription = '';
     state.animationResult = null;
     state.tuning = createDefaultTuning();
     state.savedName = '';

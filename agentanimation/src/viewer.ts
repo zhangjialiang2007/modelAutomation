@@ -131,6 +131,8 @@ export class ModelViewer {
   private readonly initialQuaternion = new THREE.Quaternion();
   private readonly initialScale = new THREE.Vector3(1, 1, 1);
   private autoRigged = false;
+  /** 自动骨架当前使用的绑定姿态，用于识别 T/A 切换后是否需要真正重建。 */
+  private autoRigBindPose: 'T' | 'A' | null = null;
   private readonly originalMeshes: OriginalMesh[] = [];
   private structure: SkeletonStructure | null = null;
   private skeletonHelper: THREE.Group | null = null;
@@ -432,11 +434,8 @@ export class ModelViewer {
 
     const toRemove: THREE.Object3D[] = [];
     this.modelRoot.traverse((object) => {
-      if ((object as THREE.SkinnedMesh).isSkinnedMesh && object.userData.autoRig === true) {
-        toRemove.push(object);
-      }
-      const bone = object as THREE.Bone;
-      if (bone.isBone && bone.name.startsWith('Auto')) toRemove.push(bone);
+      // 自动骨骼和蒙皮网格都已打上 autoRig 标记，重建时一并移除。
+      if (object.userData.autoRig === true) toRemove.push(object);
     });
     toRemove.forEach((object) => {
       object.parent?.remove(object);
@@ -452,6 +451,7 @@ export class ModelViewer {
       parent.children.splice(Math.min(index, parent.children.length), 0, mesh);
     });
     this.autoRigged = false;
+    this.autoRigBindPose = null;
     this.collectModelInfo(this.modelRoot, this.clips);
   }
 
@@ -461,6 +461,7 @@ export class ModelViewer {
     message: string,
     preferredArm: 'auto' | 'left' | 'right' = 'auto',
     armOffset: [number, number] = [0, 0],
+    legScale: [number, number] = [1, 1],
   ): SkeletonStructure {
     const boneSummaries = this.bones
       .map((bone) => ({ bone, role: roleForBone(bone.name) }))
@@ -481,6 +482,7 @@ export class ModelViewer {
       createdBy,
       preferredArm,
       armOffset,
+      legScale,
       message,
     };
   }
@@ -489,6 +491,7 @@ export class ModelViewer {
   async buildSkeleton(
     plan: SkeletonPlan,
     onProgress?: (step: string, percent: number) => void,
+    forceRebuild = false,
   ): Promise<{ structure: SkeletonStructure | null; reason?: string }> {
     const report = (step: string, percent: number): void => onProgress?.(step, percent);
     if (!this.mixer || !this.modelRoot) return { structure: null, reason: '请先载入模型' };
@@ -500,23 +503,26 @@ export class ModelViewer {
 
     const wanted = [...plan.roles].sort().join(',');
     const current = [...(this.structure?.roles ?? [])].sort().join(',');
+    const bindPose = plan.bindPose ?? 'T';
     const rolesChanged = this.autoRigged && wanted !== current;
+    const poseChanged = this.autoRigged && this.autoRigBindPose !== bindPose;
 
-    if (rolesChanged) {
+    if (forceRebuild || rolesChanged || poseChanged) {
       report('按新描述重建骨骼', 40);
       await nextFrame();
       this.restoreOriginalMeshes();
     }
 
     if (!this.autoRigged && !this.skeletonReady) {
-      report(`准备${plan.bindPose === 'A' ? ' A ' : ' T '}姿势绑定基准`, 40);
+      report(`准备${bindPose === 'A' ? ' A ' : ' T '}姿势绑定基准`, 40);
       await nextFrame();
-      if (!buildAutoRig(this.modelRoot, plan.roles, { bindPose: plan.bindPose ?? 'T' })) {
+      if (!buildAutoRig(this.modelRoot, plan.roles, { bindPose })) {
         return { structure: null, reason: '模型没有可用于蒙皮的网格，无法构建骨骼结构' };
       }
       report('创建关节并分配蒙皮权重', 60);
       await nextFrame();
       this.autoRigged = true;
+      this.autoRigBindPose = bindPose;
       this.collectModelInfo(this.modelRoot, this.clips);
     }
 
@@ -590,16 +596,45 @@ export class ModelViewer {
     }
 
     const [deltaX, deltaY] = outcome.armDelta;
-    if (deltaX !== 0 || deltaY !== 0) {
-      const stepX = deltaX * this.modelScale;
-      const stepY = deltaY * this.modelScale;
-      this.structure.bones.forEach((summary) => {
-        if (!/Arm|Forearm|Hand/i.test(summary.role)) return;
-        const bone = this.bones.find((item) => item.name === summary.name);
-        if (!bone) return;
-        bone.position.x += summary.role.startsWith('left') ? -stepX : stepX;
-        bone.position.y += stepY;
-      });
+    const previousLegScale = this.structure.legScale ?? [1, 1];
+    const thighRatio = outcome.legScale[0] / previousLegScale[0];
+    const calfRatio = outcome.legScale[1] / previousLegScale[1];
+    const armChanged = deltaX !== 0 || deltaY !== 0;
+    const legChanged = thighRatio !== 1 || calfRatio !== 1;
+
+    if (armChanged || legChanged) {
+      const boneByName = new Map(this.bones.map((bone) => [bone.name, bone]));
+      const findBone = (role: SkeletonRole): THREE.Bone | undefined => {
+        const summary = this.structure?.bones.find((item) => item.role === role);
+        return summary ? boneByName.get(summary.name) : undefined;
+      };
+
+      if (armChanged) {
+        const stepX = deltaX * this.modelScale;
+        const stepY = deltaY * this.modelScale;
+        this.structure.bones.forEach((summary) => {
+          if (!/Arm|Forearm|Hand/i.test(summary.role)) return;
+          const bone = boneByName.get(summary.name);
+          if (!bone) return;
+          bone.position.x += summary.role.startsWith('left') ? -stepX : stepX;
+          bone.position.y += stepY;
+        });
+      }
+
+      if (legChanged) {
+        // 大腿长度由「大腿 → 小腿」的局部位移决定；缩放该位移会同时带动脚。
+        const legAdjustments: Array<[SkeletonRole, number]> = [
+          ['leftCalf', thighRatio],
+          ['rightCalf', thighRatio],
+          ['leftFoot', calfRatio],
+          ['rightFoot', calfRatio],
+        ];
+        legAdjustments.forEach(([role, ratio]) => {
+          if (ratio === 1) return;
+          findBone(role)?.position.multiplyScalar(ratio);
+        });
+      }
+
       this.modelRoot.updateMatrixWorld(true);
       // 调整后把当前姿态作为新的绑定姿态，避免静止时网格变形。
       this.modelRoot.traverse((object) => {
@@ -609,7 +644,15 @@ export class ModelViewer {
       this.collectModelInfo(this.modelRoot, this.clips);
     }
 
-    this.structure = outcome.structure;
+    // 用调整后的骨骼重建摘要，保证导出的骨骼长度与视口一致。
+    this.structure = this.createStructure(
+      outcome.structure.version,
+      outcome.structure.createdBy,
+      outcome.structure.message,
+      outcome.structure.preferredArm,
+      outcome.structure.armOffset,
+      outcome.legScale,
+    );
     this.refreshSkeletonHelper();
     report('结构调整完成', 100);
     return { structure: this.structure, message: outcome.message, changed: true };
@@ -793,6 +836,7 @@ export class ModelViewer {
     this.originalMeshes.length = 0;
     this.modelName = '';
     this.autoRigged = false;
+    this.autoRigBindPose = null;
     this.structure = null;
     this.pausedForSkeleton = false;
   }

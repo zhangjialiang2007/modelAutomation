@@ -162,6 +162,8 @@ export interface StructureFeedback {
   changed: boolean;
   /** 相对上一次的手臂位置增量，单位为模型尺度比例。 */
   armDelta: [number, number];
+  /** 调整后的腿部累计长度倍率：[大腿, 小腿]。 */
+  legScale: [number, number];
 }
 
 /** 对已构建骨架做增量调整，不重建骨骼节点。 */
@@ -171,6 +173,7 @@ export function applyStructureFeedback(
 ): StructureFeedback {
   const text = feedback.trim().toLowerCase();
   let [offsetX, offsetY] = structure.armOffset;
+  let [thighScale, calfScale] = structure.legScale ?? [1, 1];
   let preferredArm = structure.preferredArm;
   const changes: string[] = [];
 
@@ -198,22 +201,51 @@ export function applyStructureFeedback(
     preferredArm = 'right';
     changes.push('优先右手');
   }
+
+  // 大腿/小腿长度：缩短时把对应子关节向父关节收拢，加长时反向拉伸。
+  const shorter = /变短|缩短|短一点|短一些|短些/.test(text);
+  const longer = /变长|加长|长一点|长一些|长些|增长/.test(text);
+  const direction = shorter === longer ? 0 : shorter ? -1 : 1;
+  if (direction !== 0) {
+    const factor = direction < 0 ? 0.8 : 1.25;
+    const mentionsThigh = /大腿/.test(text);
+    const mentionsCalf = /小腿/.test(text);
+    if (mentionsThigh) {
+      thighScale *= factor;
+      changes.push(direction < 0 ? '大腿骨缩短' : '大腿骨加长');
+    }
+    if (mentionsCalf) {
+      calfScale *= factor;
+      changes.push(direction < 0 ? '小腿骨缩短' : '小腿骨加长');
+    }
+    if (!mentionsThigh && !mentionsCalf && /腿/.test(text)) {
+      thighScale *= factor;
+      calfScale *= factor;
+      changes.push(direction < 0 ? '腿部缩短' : '腿部加长');
+    }
+  }
+
   if (/重置|恢复默认/.test(text)) {
     offsetX = 0;
     offsetY = 0;
+    thighScale = 1;
+    calfScale = 1;
     preferredArm = 'auto';
     changes.push('结构改进已重置');
   }
 
   offsetX = THREE.MathUtils.clamp(offsetX, -0.3, 0.3);
   offsetY = THREE.MathUtils.clamp(offsetY, -0.3, 0.3);
+  thighScale = THREE.MathUtils.clamp(thighScale, 0.45, 1.8);
+  calfScale = THREE.MathUtils.clamp(calfScale, 0.45, 1.8);
 
   if (!changes.length) {
     return {
       structure,
-      message: '未识别到结构调整意见，可试：手臂位置高一点 / 手臂向外 / 优先右手',
+      message: '未识别到结构调整意见，可试：大腿骨变短 / 小腿加长 / 手臂位置高一点',
       changed: false,
       armDelta: [0, 0],
+      legScale: [thighScale, calfScale],
     };
   }
 
@@ -223,11 +255,13 @@ export function applyStructureFeedback(
       version: structure.version + 1,
       preferredArm,
       armOffset: [offsetX, offsetY],
+      legScale: [thighScale, calfScale],
       message: changes.join('，'),
     },
     message: changes.join('，'),
     changed: true,
     armDelta: [offsetX - structure.armOffset[0], offsetY - structure.armOffset[1]],
+    legScale: [thighScale, calfScale],
   };
 }
 

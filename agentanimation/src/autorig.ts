@@ -448,6 +448,7 @@ export function buildAutoRig(
   const bones = specs.map((spec) => {
     const bone = new THREE.Bone();
     bone.name = spec.name;
+    bone.userData.autoRig = true;
     return bone;
   });
 
