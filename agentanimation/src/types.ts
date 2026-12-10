@@ -23,11 +23,47 @@ export interface AnimationPlan {
 export type SkeletonRole =
   | 'hips'
   | 'spine'
+  | 'head'
+  | 'leftClavicle'
+  | 'rightClavicle'
+  | 'leftUpperArm'
+  | 'rightUpperArm'
+  | 'leftForearm'
+  | 'rightForearm'
+  | 'leftHand'
+  | 'rightHand'
+  | 'leftThigh'
+  | 'rightThigh'
+  | 'leftCalf'
+  | 'rightCalf'
+  | 'leftFoot'
+  | 'rightFoot'
+  // 旧版简化骨架角色，保留用于读取旧模型。
   | 'leftArm'
   | 'rightArm'
   | 'leftLeg'
-  | 'rightLeg'
-  | 'head';
+  | 'rightLeg';
+
+/** 人形标准骨架的角色顺序，也是骨骼树创建顺序。 */
+export const HUMANOID_SKELETON_ROLES: SkeletonRole[] = [
+  'hips',
+  'spine',
+  'head',
+  'leftClavicle',
+  'leftUpperArm',
+  'leftForearm',
+  'leftHand',
+  'rightClavicle',
+  'rightUpperArm',
+  'rightForearm',
+  'rightHand',
+  'leftThigh',
+  'leftCalf',
+  'leftFoot',
+  'rightThigh',
+  'rightCalf',
+  'rightFoot',
+];
 
 /** 骨骼摘要：骨架结构对外暴露的最小信息。 */
 export interface SkeletonBoneSummary {
@@ -56,6 +92,8 @@ export interface SkeletonPlan {
   roles: SkeletonRole[];
   boneKeywords: string[];
   constraints: { keepHeadOnSpine: boolean; preferFullSkeleton: boolean };
+  /** 绑定姿态基准；T 姿势手臂水平，A 姿势手臂自然下垂。 */
+  bindPose?: 'T' | 'A';
   message: string;
   source?: 'local' | 'remote';
 }

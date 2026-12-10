@@ -46,23 +46,38 @@ function distanceToSegment(point: Vec3, start: Vec3, end: Vec3): number {
   return Math.hypot(point[0] - (start[0] + dx * t), point[1] - (start[1] + dy * t), point[2] - (start[2] + dz * t));
 }
 
-/** 用父子关系把每个骨骼表示为一条线段，供距离法计算。 */
-function boneSegments(bindPose: BindPose, tree: SkeletonTree): Segment[] {
-  const children = new Map<string, string>();
+/** 用父子关系把每个骨骼表示为线段；分支骨骼保留多个子线段。 */
+function boneSegments(bindPose: BindPose, tree: SkeletonTree): Segment[][] {
+  const children = new Map<string, string[]>();
   tree.bones.forEach((bone) => {
-    if (bone.parentId) children.set(bone.parentId, bone.id);
+    if (!bone.parentId) return;
+    const list = children.get(bone.parentId) ?? [];
+    list.push(bone.id);
+    children.set(bone.parentId, list);
   });
   const positions = bindPose.bones.map(worldPosition);
   const heights = positions.map((point) => point[1]);
   const height = Math.max(...heights) - Math.min(...heights) || 1;
   return bindPose.bones.map((bone, index) => {
-    const child = children.get(bone.id);
-    const childIndex = child ? bindPose.bones.findIndex((item) => item.id === child) : -1;
-    const end: Vec3 = childIndex >= 0
-      ? positions[childIndex]
-      : [positions[index][0], positions[index][1] + height * 0.25, positions[index][2]];
-    return { start: positions[index], end };
+    const childIds = children.get(bone.id) ?? [];
+    const childSegments = childIds
+      .map((childId) => bindPose.bones.findIndex((item) => item.id === childId))
+      .filter((childIndex) => childIndex >= 0)
+      .map((childIndex) => ({ start: positions[index], end: positions[childIndex] }));
+    if (childSegments.length) return childSegments;
+    return [{
+      start: positions[index],
+      end: [positions[index][0], positions[index][1] + height * 0.25, positions[index][2]],
+    }];
   });
+}
+
+function distanceToBone(point: Vec3, segments: Segment[]): number {
+  let best = Infinity;
+  for (const segment of segments) {
+    best = Math.min(best, distanceToSegment(point, segment.start, segment.end));
+  }
+  return best;
 }
 
 /** top-4、阈值剔除、重新归一与最近骨骼回退。 */
@@ -108,11 +123,11 @@ function vertexAt(mesh: SkeletonMeshInput, index: number): Vec3 {
   return [mesh.positions[offset], mesh.positions[offset + 1], mesh.positions[offset + 2]];
 }
 
-function nearestBoneIndex(point: Vec3, segments: Segment[]): number {
+function nearestBoneIndex(point: Vec3, segments: Segment[][]): number {
   let best = 0;
   let bestDistance = Infinity;
-  segments.forEach((segment, index) => {
-    const distance = distanceToSegment(point, segment.start, segment.end);
+  segments.forEach((boneSegments, index) => {
+    const distance = distanceToBone(point, boneSegments);
     if (distance < bestDistance) {
       bestDistance = distance;
       best = index;
@@ -125,7 +140,7 @@ function nearestBoneIndex(point: Vec3, segments: Segment[]): number {
 function finalizeWeights(
   rawWeights: number[][],
   meshes: SkeletonMeshInput[],
-  segments: Segment[],
+  segments: Segment[][],
   threshold: number,
 ): WeightData {
   const vertices: VertexWeights[] = [];
@@ -152,7 +167,7 @@ export class DistanceWeightAdapter implements WeightAdapter {
 
   async compute(input: WeightAdapterInput): Promise<WeightData> {
     const segments = boneSegments(input.bindPose, input.tree);
-    const heights = segments.map((segment) => segment.start[1]);
+    const heights = segments.map((bone) => bone[0]?.start[1] ?? 0);
     const scale = Math.max(...heights) - Math.min(...heights) || 1;
     const epsilon = Math.max(scale * 0.01, 1e-4);
     const rawWeights: number[][] = [];
@@ -160,10 +175,7 @@ export class DistanceWeightAdapter implements WeightAdapter {
       const count = Math.floor(mesh.positions.length / 3);
       for (let index = 0; index < count; index++) {
         const point = vertexAt(mesh, index);
-        rawWeights.push(segments.map((segment) => {
-          const distance = distanceToSegment(point, segment.start, segment.end);
-          return 1 / Math.pow(distance + epsilon, 2);
-        }));
+        rawWeights.push(segments.map((bone) => 1 / Math.pow(distanceToBone(point, bone) + epsilon, 2)));
       }
     }
     return finalizeWeights(rawWeights, input.meshes, segments, input.threshold);

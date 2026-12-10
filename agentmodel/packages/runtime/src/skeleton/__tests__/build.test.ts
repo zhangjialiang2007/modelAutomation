@@ -35,7 +35,7 @@ describe("buildSkeletonFromDescription", () => {
 
     expect(result.glb).toBeDefined();
     expect(result.report.category).toBe("humanoid");
-    expect(result.report.bindPose.boneCount).toBe(8);
+    expect(result.report.bindPose.boneCount).toBe(18);
     expect(result.report.validation.passed).toBe(true);
     expect(result.report.output.format).toBe("glb");
   });

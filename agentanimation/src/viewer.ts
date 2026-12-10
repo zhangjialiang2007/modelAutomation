@@ -40,13 +40,31 @@ export interface SkeletonMeshPayload {
 }
 
 function roleForBone(name: string): SkeletonRole | null {
+  if (/left/i.test(name) || /左/.test(name)) {
+    if (/clavicle|shoulder|锁骨|肩/i.test(name)) return 'leftClavicle';
+    if (/upperarm|上臂/i.test(name)) return 'leftUpperArm';
+    if (/forearm|前臂/i.test(name)) return 'leftForearm';
+    if (/hand|手/i.test(name)) return 'leftHand';
+    if (/thigh|大腿/i.test(name)) return 'leftThigh';
+    if (/calf|shin|小腿/i.test(name)) return 'leftCalf';
+    if (/foot|脚/i.test(name)) return 'leftFoot';
+    if (/arm|臂/i.test(name)) return 'leftArm';
+    if (/leg|腿/i.test(name)) return 'leftLeg';
+  }
+  if (/right/i.test(name) || /右/.test(name)) {
+    if (/clavicle|shoulder|锁骨|肩/i.test(name)) return 'rightClavicle';
+    if (/upperarm|上臂/i.test(name)) return 'rightUpperArm';
+    if (/forearm|前臂/i.test(name)) return 'rightForearm';
+    if (/hand|手/i.test(name)) return 'rightHand';
+    if (/thigh|大腿/i.test(name)) return 'rightThigh';
+    if (/calf|shin|小腿/i.test(name)) return 'rightCalf';
+    if (/foot|脚/i.test(name)) return 'rightFoot';
+    if (/arm|臂/i.test(name)) return 'rightArm';
+    if (/leg|腿/i.test(name)) return 'rightLeg';
+  }
   if (/head|neck|头|颈/i.test(name)) return 'head';
-  if (/left.*arm|arm.*left|左.*臂|臂.*左/i.test(name)) return 'leftArm';
-  if (/right.*arm|arm.*right|右.*臂|臂.*右/i.test(name)) return 'rightArm';
-  if (/left.*leg|leg.*left|左.*腿|腿.*左/i.test(name)) return 'leftLeg';
-  if (/right.*leg|leg.*right|右.*腿|腿.*右/i.test(name)) return 'rightLeg';
-  if (/hips|pelvis|髋|root/i.test(name)) return 'hips';
-  if (/spine|torso|chest|躯干/i.test(name)) return 'spine';
+  if (/hips|pelvis|髋|骨盆|root/i.test(name)) return 'hips';
+  if (/spine|torso|chest|躯干|脊柱/i.test(name)) return 'spine';
   return null;
 }
 
@@ -491,9 +509,13 @@ export class ModelViewer {
     }
 
     if (!this.autoRigged && !this.skeletonReady) {
-      if (!buildAutoRig(this.modelRoot, plan.roles)) {
+      report(`准备${plan.bindPose === 'A' ? ' A ' : ' T '}姿势绑定基准`, 40);
+      await nextFrame();
+      if (!buildAutoRig(this.modelRoot, plan.roles, { bindPose: plan.bindPose ?? 'T' })) {
         return { structure: null, reason: '模型没有可用于蒙皮的网格，无法构建骨骼结构' };
       }
+      report('创建关节并分配蒙皮权重', 60);
+      await nextFrame();
       this.autoRigged = true;
       this.collectModelInfo(this.modelRoot, this.clips);
     }
@@ -523,8 +545,13 @@ export class ModelViewer {
     if (/增加|添加|再加|补充|补上/.test(feedback)) {
       const extra: SkeletonRole[] = [];
       if (/头|颈|head|neck/i.test(feedback)) extra.push('head');
-      if (/腿|脚|leg|foot/i.test(feedback)) extra.push('leftLeg', 'rightLeg');
-      if (/手|臂|arm|hand/i.test(feedback)) extra.push('leftArm', 'rightArm');
+      if (/腿|脚|leg|foot|thigh|calf/i.test(feedback)) {
+        extra.push('leftThigh', 'leftCalf', 'leftFoot', 'rightThigh', 'rightCalf', 'rightFoot');
+      }
+      if (/手|臂|arm|hand|forearm|upperarm/i.test(feedback)) {
+        extra.push('leftClavicle', 'leftUpperArm', 'leftForearm', 'leftHand');
+        extra.push('rightClavicle', 'rightUpperArm', 'rightForearm', 'rightHand');
+      }
       if (extra.length) {
         report('按描述补充骨骼', 25);
         await nextFrame();
@@ -546,7 +573,7 @@ export class ModelViewer {
       }
     }
 
-    if (/手臂|臂|arm/i.test(feedback) && !this.structure.roles.some((role) => role.endsWith('Arm'))) {
+    if (/手臂|臂|arm/i.test(feedback) && !this.structure.roles.some((role) => /Arm|Forearm|Hand|Clavicle/i.test(role))) {
       return {
         structure: this.structure,
         message: '当前骨架没有手臂骨骼，请先输入「增加手臂骨骼」',
@@ -567,10 +594,10 @@ export class ModelViewer {
       const stepX = deltaX * this.modelScale;
       const stepY = deltaY * this.modelScale;
       this.structure.bones.forEach((summary) => {
-        if (summary.role !== 'leftArm' && summary.role !== 'rightArm') return;
+        if (!/Arm|Forearm|Hand/i.test(summary.role)) return;
         const bone = this.bones.find((item) => item.name === summary.name);
         if (!bone) return;
-        bone.position.x += summary.role === 'leftArm' ? -stepX : stepX;
+        bone.position.x += summary.role.startsWith('left') ? -stepX : stepX;
         bone.position.y += stepY;
       });
       this.modelRoot.updateMatrixWorld(true);

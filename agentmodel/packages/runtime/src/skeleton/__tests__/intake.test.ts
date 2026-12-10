@@ -63,7 +63,7 @@ describe("intake", () => {
     const existing = extractExistingSkeleton(document);
 
     expect(existing.nodes.length).toBeGreaterThan(0);
-    expect(existing.bones.length).toBe(8);
+    expect(existing.bones.length).toBe(18);
     expect(existing.bones.some((bone) => bone.role === "head")).toBe(true);
     expect(existing.weights?.vertices).toHaveLength(catMesh.positions.length / 3);
   });

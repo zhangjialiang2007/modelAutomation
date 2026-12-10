@@ -55,7 +55,7 @@
                 <span class="drop-title">拖放模型到这里</span>
                 <span class="drop-subtitle">或点击选择文件</span>
               </label>
-              <p class="hint">此页只处理骨骼结构；.glb 最稳妥，.gltf 请打包为单文件。</p>
+              <p class="hint">当前仅支持人形模型；请尽量使用 T 姿势或 A 姿势。.glb 最稳妥，.gltf 请打包为单文件。</p>
             </div>
 
             <section class="panel step-panel">
@@ -67,10 +67,15 @@
                 <textarea
                   id="skeletonInput"
                   rows="3"
-                  placeholder="例如：人形；或：猫已有头部，补全四肢和尾巴"
+                  placeholder="当前仅支持人形模型；可填写：人形，T 姿势 / A 姿势"
                   disabled
                 ></textarea>
-                <p class="tuning-status" id="structureStatus">载入模型后输入骨骼结构描述</p>
+                <label class="hint" for="skeletonPoseSelect">绑定姿态（Bind Pose）</label>
+                <select id="skeletonPoseSelect" disabled>
+                  <option value="T">T 姿势 · 手臂水平</option>
+                  <option value="A">A 姿势 · 手臂自然下垂</option>
+                </select>
+                <p class="tuning-status" id="structureStatus">载入人形模型后构建标准骨架</p>
                 <div class="action-row">
                   <button id="skeletonBtn" class="primary" type="submit" disabled>构建骨架</button>
                   <button id="resetStructureBtn" class="ghost" type="button" disabled>重建骨架</button>

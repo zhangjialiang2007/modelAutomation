@@ -31,7 +31,7 @@ export const TOPOLOGY_JSON_SCHEMA = {
           name: { type: "string", minLength: 1 },
           role: {
             type: "string",
-            enum: ["root", "hips", "spine", "head", "leftArm", "rightArm", "leftLeg", "rightLeg", "chest", "neck", "frontLeft", "frontRight", "hindLeft", "hindRight", "tailBase", "tailTip", "base", "joint", "end", "custom"],
+            enum: ["root", "hips", "spine", "head", "leftArm", "rightArm", "leftLeg", "rightLeg", "leftClavicle", "rightClavicle", "leftUpperArm", "rightUpperArm", "leftForearm", "rightForearm", "leftHand", "rightHand", "leftThigh", "rightThigh", "leftCalf", "rightCalf", "leftFoot", "rightFoot", "chest", "neck", "frontLeft", "frontRight", "hindLeft", "hindRight", "tailBase", "tailTip", "base", "joint", "end", "custom"],
           },
           parentId: { type: ["string", "null"] },
           expectedFunction: { type: "string" },
@@ -46,13 +46,23 @@ export const TOPOLOGY_JSON_SCHEMA = {
 
 const HUMANOID_ROLES: Array<[string, string, BoneRole, string | null, string]> = [
   ["root", "Root", "root", null, "根骨，作为骨架层级入口"],
-  ["hips", "Hips", "hips", "root", "骨盆，承载躯干与双腿"],
+  ["hips", "Hips", "hips", "root", "骨盆，承载脊柱与双腿"],
   ["spine", "Spine", "spine", "hips", "脊柱，承载头部与双臂"],
   ["head", "Head", "head", "spine", "头部"],
-  ["leftArm", "LeftArm", "leftArm", "spine", "左臂"],
-  ["rightArm", "RightArm", "rightArm", "spine", "右臂"],
-  ["leftLeg", "LeftLeg", "leftLeg", "hips", "左腿"],
-  ["rightLeg", "RightLeg", "rightLeg", "hips", "右腿"],
+  ["leftClavicle", "LeftClavicle", "leftClavicle", "spine", "左锁骨"],
+  ["leftUpperArm", "LeftUpperArm", "leftUpperArm", "leftClavicle", "左上臂"],
+  ["leftForearm", "LeftForearm", "leftForearm", "leftUpperArm", "左前臂"],
+  ["leftHand", "LeftHand", "leftHand", "leftForearm", "左手"],
+  ["rightClavicle", "RightClavicle", "rightClavicle", "spine", "右锁骨"],
+  ["rightUpperArm", "RightUpperArm", "rightUpperArm", "rightClavicle", "右上臂"],
+  ["rightForearm", "RightForearm", "rightForearm", "rightUpperArm", "右前臂"],
+  ["rightHand", "RightHand", "rightHand", "rightForearm", "右手"],
+  ["leftThigh", "LeftThigh", "leftThigh", "hips", "左大腿"],
+  ["leftCalf", "LeftCalf", "leftCalf", "leftThigh", "左小腿"],
+  ["leftFoot", "LeftFoot", "leftFoot", "leftCalf", "左脚"],
+  ["rightThigh", "RightThigh", "rightThigh", "hips", "右大腿"],
+  ["rightCalf", "RightCalf", "rightCalf", "rightThigh", "右小腿"],
+  ["rightFoot", "RightFoot", "rightFoot", "rightCalf", "右脚"],
 ];
 
 const MECHANICAL_ROLES: Array<[string, string, BoneRole, string | null, string]> = [
@@ -132,7 +142,7 @@ function treeForCategory(category: Exclude<ModelCategory, "unknown">, source: "s
   return {
     rootId: rows[0][0],
     bones,
-    minBones: category === "mechanical" ? 3 : 4,
+    minBones: category === "mechanical" ? 3 : category === "humanoid" ? 15 : 4,
     maxBones: 64,
     warnings: source === "geometry" ? ["骨骼类别由几何证据推断，未从描述直接确认"] : [],
   };

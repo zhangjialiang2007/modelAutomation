@@ -11,7 +11,29 @@ import type {
 
 const VALID_ACTIONS: AnimationAction[] = ['wave', 'walk', 'run', 'jump', 'turn', 'idle', 'stop'];
 const VALID_MODES: AnimationMode[] = ['skeleton', 'node', 'transform'];
-const VALID_ROLES: SkeletonRole[] = ['hips', 'spine', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
+const VALID_ROLES: SkeletonRole[] = [
+  'hips',
+  'spine',
+  'head',
+  'leftClavicle',
+  'rightClavicle',
+  'leftUpperArm',
+  'rightUpperArm',
+  'leftForearm',
+  'rightForearm',
+  'leftHand',
+  'rightHand',
+  'leftThigh',
+  'rightThigh',
+  'leftCalf',
+  'rightCalf',
+  'leftFoot',
+  'rightFoot',
+  'leftArm',
+  'rightArm',
+  'leftLeg',
+  'rightLeg',
+];
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
@@ -50,6 +72,7 @@ export async function requestSkeletonPlan(
       roles: Array.isArray(data.roles) ? data.roles.filter((role): role is SkeletonRole => VALID_ROLES.includes(role)) : fallback.roles,
       boneKeywords: Array.isArray(data.boneKeywords) ? data.boneKeywords : fallback.boneKeywords,
       constraints: data.constraints ?? fallback.constraints,
+      bindPose: data.bindPose === 'A' ? 'A' : data.bindPose === 'T' ? 'T' : fallback.bindPose,
       message: data.message ?? fallback.message,
       source: 'remote',
     };

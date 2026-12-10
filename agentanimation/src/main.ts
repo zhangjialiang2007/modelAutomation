@@ -9,6 +9,7 @@ import {
 } from './animation';
 import {
   createDefaultTuning,
+  HUMANOID_SKELETON_ROLES,
   type AnimationPlan,
   type AnimationStageResult,
   type AnimationTuning,
@@ -63,7 +64,10 @@ interface TabElements {
   progressFill: HTMLElement;
 }
 
-const skeletonElements: TabElements & { verifyBtn: HTMLButtonElement } = {
+const skeletonElements: TabElements & {
+  verifyBtn: HTMLButtonElement;
+  poseSelect: HTMLSelectElement;
+} = {
   modelState: query('#skeletonModelState'),
   fileInput: query<HTMLInputElement>('#skeletonFileInput'),
   dropZone: query('#skeletonDropZone'),
@@ -73,6 +77,7 @@ const skeletonElements: TabElements & { verifyBtn: HTMLButtonElement } = {
   saveHint: query('#skeletonSaveHint'),
   form: query<HTMLFormElement>('#skeletonForm'),
   input: query<HTMLTextAreaElement>('#skeletonInput'),
+  poseSelect: query<HTMLSelectElement>('#skeletonPoseSelect'),
   actionBtn: query<HTMLButtonElement>('#skeletonBtn'),
   resetBtn: query<HTMLButtonElement>('#resetStructureBtn'),
   verifyBtn: query<HTMLButtonElement>('#verifyBuildBtn'),
@@ -208,6 +213,7 @@ function updateUI(): void {
     ? `结构 v${skeleton.structure.version}：${describeRoles(skeleton.structure.roles)} · ${skeleton.structure.message} · ${skeleton.structure.createdBy === 'auto' ? '自动构建' : '模型自带'}`
     : '载入模型后输入骨骼结构描述';
   skeletonElements.input.disabled = !skeleton.modelInfo || busy;
+  skeletonElements.poseSelect.disabled = !skeleton.modelInfo || busy;
   skeletonElements.actionBtn.disabled = !skeleton.modelInfo || busy;
   skeletonElements.actionBtn.textContent = skeleton.structure ? '应用改进' : '构建骨架';
   skeletonElements.resetBtn.disabled = !skeleton.structure || busy;
@@ -476,12 +482,16 @@ skeletonElements.form.addEventListener('submit', (event) => {
   const state = states.skeleton;
   if (!text || !state.modelInfo) return;
   const info = state.modelInfo;
+  const bindPose = skeletonElements.poseSelect.value === 'A' ? 'A' : 'T';
 
   void runTask(async () => {
-    setProgress('skeleton', '解析骨架需求', 8);
-    const isNew = !state.structure || isSkeletonBuildRequest(text);
+    setProgress('skeleton', `准备 ${bindPose} 姿势绑定基准`, 8);
+    const isNew = !state.structure || isSkeletonBuildRequest(text) || state.skeletonPlan?.bindPose !== bindPose;
     if (isNew) {
       const plan = await requestSkeletonPlan(text, info);
+      plan.bindPose = bindPose;
+      plan.roles = [...HUMANOID_SKELETON_ROLES];
+      plan.constraints = { keepHeadOnSpine: true, preferFullSkeleton: true };
       state.skeletonPlan = plan;
       const result = await viewer.buildSkeleton(plan, (step, percent) => setProgress('skeleton', step, percent));
       state.structure = result.structure;
@@ -513,6 +523,7 @@ skeletonElements.resetBtn.addEventListener('click', () => {
   void runTask(async () => {
     setProgress('skeleton', '重建骨架结构', 8);
     const plan = state.skeletonPlan ?? parseSkeletonDescription('构建完整骨架');
+    plan.bindPose = skeletonElements.poseSelect.value === 'A' ? 'A' : 'T';
     const result = await viewer.buildSkeleton(plan, (step, percent) => setProgress('skeleton', step, percent));
     state.structure = result.structure;
     setStatus(

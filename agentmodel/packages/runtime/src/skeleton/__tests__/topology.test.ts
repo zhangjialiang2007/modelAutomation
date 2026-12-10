@@ -37,10 +37,15 @@ describe("RuleTopologyPlanner", () => {
     expect(plan.category).toBe("humanoid");
     expect(plan.conflicts).toHaveLength(0);
     expect(plan.tree.bones.map((bone) => bone.id)).toEqual([
-      "root", "hips", "spine", "head", "leftArm", "rightArm", "leftLeg", "rightLeg",
+      "root", "hips", "spine", "head",
+      "leftClavicle", "leftUpperArm", "leftForearm", "leftHand",
+      "rightClavicle", "rightUpperArm", "rightForearm", "rightHand",
+      "leftThigh", "leftCalf", "leftFoot", "rightThigh", "rightCalf", "rightFoot",
     ]);
     expect(plan.tree.bones.find((bone) => bone.id === "hips")?.parentId).toBe("root");
     expect(plan.tree.bones.find((bone) => bone.id === "head")?.parentId).toBe("spine");
+    expect(plan.tree.bones.find((bone) => bone.id === "leftHand")?.parentId).toBe("leftForearm");
+    expect(plan.tree.bones.find((bone) => bone.id === "rightFoot")?.parentId).toBe("rightCalf");
     expect(JSON.stringify(plan.tree)).not.toMatch(/translation|rotation|scale/);
   });
 

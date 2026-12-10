@@ -6,7 +6,6 @@ import { analyzeGeometry } from "../geometry";
 import { assembleGltf } from "../gltf";
 import { extractExistingSkeleton, readSourceDocument } from "../intake";
 import { normalizeSkeletonTree } from "../tree";
-import { RuleTopologyPlanner } from "../topology";
 import type { SkeletonMeshInput, SkeletonTree } from "../types";
 import { validateCompletionOutput } from "../validateCompletion";
 import { createWeightAdapter } from "../weights";
@@ -25,19 +24,35 @@ const catMesh: SkeletonMeshInput = {
   ],
 };
 
+const sourceTree: SkeletonTree = normalizeSkeletonTree({
+  rootId: "root",
+  bones: [
+    { id: "root", name: "Root", role: "root", parentId: null, expectedFunction: "根" },
+    { id: "hips", name: "Hips", role: "hips", parentId: "root", expectedFunction: "骨盆" },
+    { id: "spine", name: "Spine", role: "spine", parentId: "hips", expectedFunction: "脊柱" },
+    { id: "head", name: "Head", role: "head", parentId: "spine", expectedFunction: "头" },
+    { id: "leftArm", name: "LeftArm", role: "leftArm", parentId: "spine", expectedFunction: "左臂" },
+    { id: "rightArm", name: "RightArm", role: "rightArm", parentId: "spine", expectedFunction: "右臂" },
+    { id: "leftLeg", name: "LeftLeg", role: "leftLeg", parentId: "hips", expectedFunction: "左腿" },
+    { id: "rightLeg", name: "RightLeg", role: "rightLeg", parentId: "hips", expectedFunction: "右腿" },
+  ],
+  minBones: 2,
+  maxBones: 64,
+  warnings: [],
+});
+
 async function sourceState() {
   const geometry = analyzeGeometry([catMesh]);
-  const topology = await new RuleTopologyPlanner().plan({ description: "人形", geometry });
-  const bindPose = createBindPose(topology.tree, geometry);
+  const bindPose = createBindPose(sourceTree, geometry);
   const weights = await createWeightAdapter("distance").compute({
     meshes: [catMesh],
     bindPose,
-    tree: topology.tree,
+    tree: sourceTree,
     threshold: 0.01,
   });
   const assembled = await assembleGltf({
     meshes: [catMesh],
-    tree: topology.tree,
+    tree: sourceTree,
     bindPose,
     weights,
     format: "glb",

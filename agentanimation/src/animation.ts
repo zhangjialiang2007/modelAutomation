@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   createDefaultTuning,
+  HUMANOID_SKELETON_ROLES,
   type AnimationAction,
   type AnimationMode,
   type AnimationPlan,
@@ -91,31 +92,35 @@ export function parsePrompt(prompt: string): AnimationPlan {
 }
 
 /**
- * 按描述解析需要的骨骼角色：部位词优先，动作词补充该动作通常会用到的部位。
- * 例如「挥手」只生成躯干+双臂，「跑步」生成躯干+双臂+双腿。
+ * 当前构建页只支持人形，因此始终返回标准人形骨架；
+ * 描述不再决定“只建哪些骨骼”，避免出现缺手缺脚的半成品骨架。
  */
-export function rolesForDescription(description: string): SkeletonRole[] {
-  const text = description.trim().toLowerCase();
-  const roles: SkeletonRole[] = ['hips', 'spine'];
-
-  const wantsHead = /head|头|颈部|neck/.test(text);
-  const wantsArm = /arm|hand|shoulder|臂|手|肩|wave|挥手|招手|摆手|跑步|行走|walk|run|sprint/.test(text);
-  const wantsLeg = /leg|thigh|calf|foot|腿|脚|跑步|行走|walk|run|sprint|跳跃|jump|跳/.test(text);
-
-  if (wantsHead) roles.push('head');
-  if (wantsArm) roles.push('leftArm', 'rightArm');
-  if (wantsLeg) roles.push('leftLeg', 'rightLeg');
-  return roles;
+export function rolesForDescription(_description: string): SkeletonRole[] {
+  return [...HUMANOID_SKELETON_ROLES];
 }
 
 const ROLE_NAMES: Record<SkeletonRole, string> = {
-  hips: '髋部',
+  hips: '骨盆',
   spine: '脊柱',
+  head: '头部',
+  leftClavicle: '左锁骨',
+  rightClavicle: '右锁骨',
+  leftUpperArm: '左上臂',
+  rightUpperArm: '右上臂',
+  leftForearm: '左前臂',
+  rightForearm: '右前臂',
+  leftHand: '左手',
+  rightHand: '右手',
+  leftThigh: '左大腿',
+  rightThigh: '右大腿',
+  leftCalf: '左小腿',
+  rightCalf: '右小腿',
+  leftFoot: '左脚',
+  rightFoot: '右脚',
   leftArm: '左臂',
   rightArm: '右臂',
   leftLeg: '左腿',
   rightLeg: '右腿',
-  head: '头部',
 };
 
 export function describeRoles(roles: SkeletonRole[]): string {
@@ -132,17 +137,22 @@ export function parseSkeletonDescription(description: string): SkeletonPlan {
   return {
     roles,
     boneKeywords: keywords,
-    constraints: { keepHeadOnSpine: true, preferFullSkeleton: false },
-    message: `已解析骨架需求：${describeRoles(roles)}`,
+    constraints: { keepHeadOnSpine: true, preferFullSkeleton: true },
+    bindPose: /a.?姿|a.?pose/i.test(text) ? 'A' : 'T',
+    message: `人形标准骨架：${describeRoles(roles)}`,
     source: 'local',
   };
 }
 
 function actionKeywordForRoles(roles: SkeletonRole[]): string[] {
-  const keywords = ['root', 'torso', '躯干'];
-  if (roles.includes('head')) keywords.push('head', '头');
-  if (roles.includes('leftArm')) keywords.push('arm', 'shoulder', 'hand', '臂', '肩', '手');
-  if (roles.includes('leftLeg')) keywords.push('leg', 'thigh', 'foot', '腿', '脚');
+  const keywords = ['hips', 'pelvis', '骨盆', 'spine', '脊柱', 'torso', '躯干'];
+  if (roles.includes('head')) keywords.push('head', 'neck', '头', '颈');
+  if (roles.some((role) => /Arm|Clavicle|Hand/i.test(role))) {
+    keywords.push('clavicle', 'upperarm', 'forearm', 'arm', 'shoulder', 'hand', '锁骨', '臂', '肩', '手');
+  }
+  if (roles.some((role) => /Leg|Thigh|Calf|Foot/i.test(role))) {
+    keywords.push('thigh', 'calf', 'foot', 'leg', '大腿', '小腿', '脚', '腿');
+  }
   return keywords;
 }
 

@@ -2,6 +2,9 @@ import type { BoneConstraints, BoneRole, SkeletonTree } from "./types";
 
 const VALID_ROLES = new Set<BoneRole>([
   "root", "hips", "spine", "head", "leftArm", "rightArm", "leftLeg", "rightLeg",
+  "leftClavicle", "rightClavicle", "leftUpperArm", "rightUpperArm",
+  "leftForearm", "rightForearm", "leftHand", "rightHand",
+  "leftThigh", "rightThigh", "leftCalf", "rightCalf", "leftFoot", "rightFoot",
   "chest", "neck", "frontLeft", "frontRight", "hindLeft", "hindRight", "tailBase", "tailTip",
   "base", "joint", "end", "custom",
 ]);

@@ -19,10 +19,24 @@ from pydantic import BaseModel, Field
 
 Action = Literal["wave", "walk", "run", "jump", "turn", "idle", "stop"]
 Mode = Literal["skeleton", "node", "transform"]
-SkeletonRole = Literal["hips", "spine", "head", "leftArm", "rightArm", "leftLeg", "rightLeg"]
+SkeletonRole = Literal[
+    "hips", "spine", "head",
+    "leftClavicle", "rightClavicle",
+    "leftUpperArm", "rightUpperArm",
+    "leftForearm", "rightForearm",
+    "leftHand", "rightHand",
+    "leftThigh", "rightThigh",
+    "leftCalf", "rightCalf",
+    "leftFoot", "rightFoot",
+    "leftArm", "rightArm", "leftLeg", "rightLeg",
+]
 
 FULL_SKELETON_ROLES: List[SkeletonRole] = [
-    "hips", "spine", "head", "leftArm", "rightArm", "leftLeg", "rightLeg",
+    "hips", "spine", "head",
+    "leftClavicle", "leftUpperArm", "leftForearm", "leftHand",
+    "rightClavicle", "rightUpperArm", "rightForearm", "rightHand",
+    "leftThigh", "leftCalf", "leftFoot",
+    "rightThigh", "rightCalf", "rightFoot",
 ]
 
 
@@ -48,6 +62,7 @@ class SkeletonPlanResponse(BaseModel):
     roles: List[SkeletonRole]
     boneKeywords: List[str]
     constraints: dict
+    bindPose: Optional[Literal["T", "A"]] = "T"
     message: str
 
 
@@ -161,43 +176,22 @@ def parse_prompt(prompt: str) -> PlanResponse:
 
 
 def parse_skeleton_plan(description: str) -> SkeletonPlanResponse:
-    """将第一步描述解析为骨架构建计划；实际建骨与蒙皮在浏览器完成。"""
+    """当前构建页仅支持人形：始终返回完整标准骨架，不再按描述裁掉四肢。"""
     text = description.strip().lower()
-    # 部位词优先；动作词补充该动作通常涉及的部位，保证骨架与描述一致。
-    roles: List[SkeletonRole] = ["hips", "spine"]
-    wants_head = any(word in text for word in ("head", "头", "颈部", "neck"))
-    wants_arm = any(word in text for word in (
-        "arm", "hand", "shoulder", "臂", "手", "肩", "wave", "挥手", "招手", "摆手",
-        "跑步", "行走", "walk", "run", "sprint",
-    ))
-    wants_leg = any(word in text for word in (
-        "leg", "thigh", "calf", "foot", "腿", "脚", "跑步", "行走", "walk", "run",
-        "sprint", "跳跃", "跳", "jump",
-    ))
-    if wants_head:
-        roles.append("head")
-    if wants_arm:
-        roles.extend(["leftArm", "rightArm"])
-    if wants_leg:
-        roles.extend(["leftLeg", "rightLeg"])
-
-    keywords = ["root", "torso", "躯干"]
-    if "head" in roles:
-        keywords.extend(["head", "头"])
-    if "leftArm" in roles:
-        keywords.extend(["arm", "shoulder", "hand", "臂", "肩", "手"])
-    if "leftLeg" in roles:
-        keywords.extend(["leg", "thigh", "foot", "腿", "脚"])
-
-    role_names = {
-        "hips": "髋部", "spine": "脊柱", "head": "头部", "leftArm": "左臂", "rightArm": "右臂",
-        "leftLeg": "左腿", "rightLeg": "右腿",
-    }
+    bind_pose: Literal["T", "A"] = "A" if re.search(r"a.?姿|a.?pose", text) else "T"
+    keywords = [
+        "hips", "pelvis", "骨盆", "spine", "脊柱", "torso", "躯干",
+        "head", "neck", "头", "颈",
+        "clavicle", "shoulder", "锁骨", "肩",
+        "upperarm", "forearm", "arm", "hand", "上臂", "前臂", "臂", "手",
+        "thigh", "calf", "foot", "leg", "大腿", "小腿", "脚", "腿",
+    ]
     return SkeletonPlanResponse(
-        roles=roles,
+        roles=list(FULL_SKELETON_ROLES),
         boneKeywords=keywords,
-        constraints={"keepHeadOnSpine": True, "preferFullSkeleton": False},
-        message=f"已解析骨架需求：{'、'.join(role_names[role] for role in roles)}",
+        constraints={"keepHeadOnSpine": True, "preferFullSkeleton": True},
+        bindPose=bind_pose,
+        message="人形标准骨架：骨盆、脊柱、头、双臂（锁骨/上臂/前臂/手）、双腿（大腿/小腿/脚）",
     )
 
 

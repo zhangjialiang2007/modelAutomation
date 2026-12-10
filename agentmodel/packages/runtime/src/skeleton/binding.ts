@@ -28,27 +28,61 @@ export function anchorForRole(
   const links = geometry.mechanical.links;
   const axes = geometry.mechanical.axes;
 
+  const humanoidHip = (): Vec3 => [center[0], min[1] + size[1] * 0.48, center[2]];
+  const leftShoulder: Vec3 = bio.leftArm ?? [center[0] - size[0] * 0.22, min[1] + size[1] * 0.72, center[2]];
+  const rightShoulder: Vec3 = bio.rightArm ?? [center[0] + size[0] * 0.22, min[1] + size[1] * 0.72, center[2]];
+  const leftHip: Vec3 = bio.leftLeg ?? [center[0] - size[0] * 0.12, min[1] + size[1] * 0.46, center[2]];
+  const rightHip: Vec3 = bio.rightLeg ?? [center[0] + size[0] * 0.12, min[1] + size[1] * 0.46, center[2]];
+
   switch (role) {
     case "root":
       return [center[0], min[1] + size[1] * 0.05, center[2]];
     case "hips":
-      return [center[0], min[1] + size[1] * 0.12, center[2]];
+      return humanoidHip();
     case "spine":
-      return bio.torso ?? center;
+      return bio.torso ?? [center[0], min[1] + size[1] * 0.6, center[2]];
     case "head":
-      return bio.head ?? [center[0], min[1] + size[1] * 0.92, center[2]];
+      return bio.head ?? [center[0], min[1] + size[1] * 0.9, center[2]];
     case "leftArm":
-      return bio.leftArm ?? [center[0] - size[0] * 0.35, center[1], center[2]];
+      return leftShoulder;
     case "rightArm":
-      return bio.rightArm ?? [center[0] + size[0] * 0.35, center[1], center[2]];
+      return rightShoulder;
     case "leftLeg":
-      return bio.leftLeg ?? [center[0] - size[0] * 0.2, min[1] + size[1] * 0.25, center[2]];
+      return leftHip;
     case "rightLeg":
-      return bio.rightLeg ?? [center[0] + size[0] * 0.2, min[1] + size[1] * 0.25, center[2]];
+      return rightHip;
+    case "leftClavicle":
+      return [center[0] - size[0] * 0.09, leftShoulder[1] + size[1] * 0.02, leftShoulder[2]];
+    case "rightClavicle":
+      return [center[0] + size[0] * 0.09, rightShoulder[1] + size[1] * 0.02, rightShoulder[2]];
+    case "leftUpperArm":
+      return leftShoulder;
+    case "rightUpperArm":
+      return rightShoulder;
+    case "leftForearm":
+      return [leftShoulder[0] - size[0] * 0.16, leftShoulder[1] - size[1] * 0.05, leftShoulder[2]];
+    case "rightForearm":
+      return [rightShoulder[0] + size[0] * 0.16, rightShoulder[1] - size[1] * 0.05, rightShoulder[2]];
+    case "leftHand":
+      return [leftShoulder[0] - size[0] * 0.3, leftShoulder[1] - size[1] * 0.12, leftShoulder[2]];
+    case "rightHand":
+      return [rightShoulder[0] + size[0] * 0.3, rightShoulder[1] - size[1] * 0.12, rightShoulder[2]];
+    case "leftThigh":
+      return leftHip;
+    case "rightThigh":
+      return rightHip;
+    case "leftCalf":
+      return [leftHip[0], min[1] + size[1] * 0.26, leftHip[2]];
+    case "rightCalf":
+      return [rightHip[0], min[1] + size[1] * 0.26, rightHip[2]];
+    case "leftFoot":
+      return [leftHip[0], min[1] + size[1] * 0.06, leftHip[2] + size[2] * 0.08];
+    case "rightFoot":
+      return [rightHip[0], min[1] + size[1] * 0.06, rightHip[2] + size[2] * 0.08];
     case "chest":
-      return [center[0], min[1] + size[1] * 0.6, center[2]];
+      return [center[0], min[1] + size[1] * 0.64, center[2]];
     case "neck": {
-      const head = bio.head ?? [center[0], min[1] + size[1] * 0.92, center[2]];
+      const head = bio.head ?? [center[0], min[1] + size[1] * 0.9, center[2]];
       const torso = bio.torso ?? center;
       return [head[0], (head[1] + torso[1]) / 2, head[2]];
     }
