@@ -476,6 +476,15 @@ tabButtons.forEach((button) => {
   });
 });
 
+/** 绑定姿态变化时同步刷新骨骼描述，保持对话内容与实际绑定基准一致。 */
+function syncSkeletonDescriptionWithPose(): void {
+  const pose = skeletonElements.poseSelect.value === 'A' ? 'A' : 'T';
+  skeletonElements.input.value = `人形，${pose} 姿势`;
+}
+
+skeletonElements.poseSelect.addEventListener('change', syncSkeletonDescriptionWithPose);
+syncSkeletonDescriptionWithPose();
+
 skeletonElements.form.addEventListener('submit', (event) => {
   event.preventDefault();
   const text = skeletonElements.input.value.trim();
