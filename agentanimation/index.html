@@ -23,8 +23,9 @@
             <span>支持 .glb 或资源内嵌的 .gltf</span>
           </div>
           <div class="viewport-actions">
+            <button id="startBtn" class="ghost" type="button" disabled>开始</button>
             <button id="pauseBtn" class="ghost" type="button" disabled>暂停</button>
-            <button id="resumeBtn" class="ghost" type="button" disabled>继续</button>
+            <button id="stopBtn" class="ghost" type="button" disabled>停止</button>
             <button id="resetBtn" class="ghost" type="button" disabled>复位</button>
           </div>
         </section>
@@ -160,14 +161,119 @@
               </div>
             </section>
 
+            <section class="panel step-panel">
+              <div class="panel-heading">
+                <h2>3. 预设动作库</h2>
+                <span id="presetState" class="badge">未套用</span>
+              </div>
+              <div class="preset-grid" id="presetGrid"></div>
+              <div class="field-row">
+                <label>幅度 <input id="presetAmplitude" type="number" step="0.1" min="0.2" max="3" value="1" /></label>
+                <label>抬臂(°) <input id="presetLift" type="number" step="5" value="0" /></label>
+                <label>手臂
+                  <select id="presetArmSide">
+                    <option value="auto">自动</option>
+                    <option value="right">右手</option>
+                    <option value="left">左手</option>
+                  </select>
+                </label>
+                <label>时长(s) <input id="presetDuration" type="number" step="0.1" min="0.2" value="2" /></label>
+                <label class="check-label">循环 <input id="presetLoop" type="checkbox" checked /></label>
+              </div>
+              <p class="hint" id="presetHint">选择预设后套用到当前片段，生成的关键帧可继续在时间线微调。</p>
+              <div class="action-row">
+                <button id="applyPresetBtn" class="primary" type="button" disabled>套用预设</button>
+                <button id="quickGenerateBtn" class="ghost" type="button" disabled>从描述生成草稿</button>
+              </div>
+            </section>
+
+            <section class="panel step-panel">
+              <div class="panel-heading">
+                <h2>4. 动画片段</h2>
+                <span id="clipState" class="badge">0 片段</span>
+              </div>
+              <div class="clip-list" id="clipListEditor"></div>
+              <div class="action-row">
+                <button id="addClipBtn" class="ghost" type="button">新建片段</button>
+                <button id="duplicateClipBtn" class="ghost" type="button">复制当前片段</button>
+                <button id="removeClipBtn" class="ghost" type="button">删除当前片段</button>
+              </div>
+              <div class="field-row">
+                <label>名称 <input id="clipNameInput" type="text" /></label>
+                <label>时长(s) <input id="clipDurationInput" type="number" step="0.1" min="0.2" /></label>
+                <label class="check-label">循环 <input id="clipLoopInput" type="checkbox" /></label>
+              </div>
+            </section>
+
+            <section class="panel step-panel">
+              <div class="panel-heading">
+                <h2>5. 时间线与关键帧</h2>
+                <span id="timelineState" class="badge">0 帧</span>
+              </div>
+              <div class="timeline" id="timeline">
+                <div class="timeline-track" id="timelineTrack">
+                  <div class="timeline-ruler" id="timelineRuler"></div>
+                  <div class="timeline-playhead" id="timelinePlayhead"></div>
+                  <div class="timeline-keys" id="timelineKeys"></div>
+                </div>
+              </div>
+              <div class="field-row">
+                <label>帧 <input id="frameInput" type="number" step="1" min="0" value="0" /></label>
+                <label>时间(s) <input id="timeInput" type="number" step="0.01" min="0" value="0" /></label>
+              </div>
+              <div class="field-row">
+                <label>目标 <select id="targetSelect"></select></label>
+                <label>通道
+                  <select id="transformSelect">
+                    <option value="rotation">旋转</option>
+                    <option value="translation">位移</option>
+                    <option value="scale">缩放</option>
+                  </select>
+                </label>
+                <label>缓动
+                  <select id="easingSelect">
+                    <option value="linear">线性</option>
+                    <option value="easeInOut">缓入缓出</option>
+                  </select>
+                </label>
+              </div>
+              <div class="action-row">
+                <button id="insertKeyBtn" class="primary" type="button" disabled>插入关键帧</button>
+                <button id="deleteKeyBtn" class="ghost" type="button" disabled>删除当前帧关键帧</button>
+              </div>
+              <p class="hint" id="keyframeHint">先在骨骼列表选择目标骨骼。</p>
+            </section>
+
+            <section class="panel step-panel">
+              <div class="panel-heading">
+                <h2>6. 动画校验</h2>
+                <span id="validationState" class="badge">未校验</span>
+              </div>
+              <ul class="issue-list" id="issueList">
+                <li class="hint">点击「运行校验」检查根运动、姿势与权重。</li>
+              </ul>
+              <div class="action-row">
+                <button id="validateBtn" class="ghost" type="button" disabled>运行校验</button>
+              </div>
+            </section>
+
             <div class="panel">
               <div class="panel-heading">
-                <h2>3. 保存新模型</h2>
+                <h2>7. 导出 glTF / GLB</h2>
                 <span id="animationSaveState" class="badge">未保存</span>
               </div>
-              <p class="hint" id="animationSaveHint">动画生成后，可下载包含动画的 GLB。</p>
+              <p class="hint" id="animationSaveHint">导出前会自动运行校验；error 会阻断，warning 需确认。</p>
+              <div class="field-row">
+                <label>格式
+                  <select id="exportFormatSelect">
+                    <option value="glb">.glb（单文件）</option>
+                    <option value="gltf">.gltf（内嵌）</option>
+                  </select>
+                </label>
+              </div>
               <div class="action-row">
-                <button id="animationSaveBtn" class="ghost" type="button" disabled>下载动画 GLB</button>
+                <button id="animationSaveBtn" class="ghost" type="button" disabled>导出动画</button>
+                <button id="readbackBtn" class="ghost" type="button" disabled>回读自检</button>
               </div>
             </div>
           </section>

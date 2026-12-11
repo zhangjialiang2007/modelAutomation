@@ -358,6 +358,222 @@ summary {
   line-height: 1.5;
 }
 
+/* ---- 预设动作库 ---- */
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.preset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.preset-card:hover {
+  border-color: var(--accent-2);
+  background: rgba(129, 140, 248, 0.12);
+}
+
+.preset-card.active {
+  border-color: var(--accent);
+  background: rgba(110, 231, 183, 0.14);
+}
+
+.preset-card strong {
+  font-size: 13px;
+}
+
+.preset-card span {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin-top: 10px;
+}
+
+.field-row > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  flex: 1 1 96px;
+  min-width: 84px;
+}
+
+.field-row input,
+.field-row select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(8, 13, 26, 0.72);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.check-label {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+.check-label input {
+  width: auto !important;
+}
+
+/* ---- 片段库 ---- */
+.clip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.clip-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.clip-item.active {
+  border-color: var(--accent);
+  background: rgba(110, 231, 183, 0.12);
+}
+
+.clip-item small {
+  color: var(--muted);
+}
+
+/* ---- 时间线 ---- */
+.timeline {
+  margin-top: 12px;
+  padding: 10px 8px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(8, 13, 26, 0.55);
+}
+
+.timeline-track {
+  position: relative;
+  height: 64px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.timeline-ruler {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.timeline-ruler .tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.timeline-ruler .tick-label {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.timeline-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  pointer-events: none;
+}
+
+.timeline-keys {
+  position: absolute;
+  inset: 22px 0 0 0;
+}
+
+.keyframe-dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin-left: -4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--accent-2);
+  border: 1px solid rgba(8, 13, 26, 0.9);
+  transform: rotate(45deg);
+}
+
+.keyframe-dot.selected {
+  background: var(--accent);
+}
+
+/* ---- 校验 ---- */
+.issue-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.issue-item {
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.issue-item.error {
+  border-color: rgba(253, 164, 175, 0.5);
+  color: var(--danger);
+}
+
+.issue-item.warning {
+  border-color: rgba(250, 204, 21, 0.4);
+  color: #fcd34d;
+}
+
+.issue-item.pass {
+  color: var(--accent);
+}
+
 .action-row {
   display: flex;
   gap: 8px;

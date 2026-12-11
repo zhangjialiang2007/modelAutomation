@@ -183,3 +183,82 @@ export interface ModelInfo {
   /** 骨骼节点是否由系统按模型外形自动创建。 */
   autoRigged: boolean;
 }
+
+/** 关键帧编辑的目标变换类型。 */
+export type AnimationTransformType = 'translation' | 'rotation' | 'scale';
+
+/** 关键帧之间的插值方式。 */
+export type KeyframeEasing = 'linear' | 'easeInOut';
+
+/**
+ * 单个关键帧。
+ * translation / scale 的 value 为 [x, y, z]；rotation 为四元数 [x, y, z, w]。
+ */
+export interface Keyframe {
+  time: number;
+  value: number[];
+  easing: KeyframeEasing;
+}
+
+/** 动画通道 = 节点（骨骼 UUID）+ 变换类型 + 时间-值关键帧。 */
+export interface AnimationChannel {
+  nodeId: string;
+  nodeName: string;
+  /** 骨骼角色，用于校验与预设；普通节点可缺省。 */
+  role?: SkeletonRole;
+  transformType: AnimationTransformType;
+  keyframes: Keyframe[];
+}
+
+/** 一段独立动画片段。 */
+export interface AnimationClipData {
+  id: string;
+  name: string;
+  duration: number;
+  loop: boolean;
+  channels: AnimationChannel[];
+}
+
+export type ValidationSeverity = 'pass' | 'warning' | 'error';
+
+/** 单条校验问题，带片段与节点定位。 */
+export interface ValidationIssue {
+  severity: ValidationSeverity;
+  code: string;
+  message: string;
+  clipId: string;
+  clipName: string;
+  nodeName?: string;
+  frame?: number;
+}
+
+export interface ValidationReport {
+  issues: ValidationIssue[];
+  /** 是否通过导出闸门（无 error）。 */
+  ready: boolean;
+}
+
+/** 预设动作定义。 */
+export interface ActionPreset {
+  id: string;
+  label: string;
+  action: AnimationAction;
+  duration: number;
+  loop: boolean;
+  description: string;
+}
+
+/** 预设套用后产出的通道草稿与提示。 */
+export interface PresetApplyResult {
+  channels: AnimationChannel[];
+  warnings: string[];
+}
+
+/** 可编辑目标（骨骼或普通节点），供骨骼选择列表使用。 */
+export interface AnimationTarget {
+  id: string;
+  name: string;
+  role?: SkeletonRole;
+  /** 是否为参与蒙皮的骨骼。 */
+  isBone: boolean;
+}

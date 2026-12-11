@@ -2,11 +2,22 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { applyStructureFeedback, createGeneratedClip, describeRoles } from './animation';
+import { applyStructureFeedback, createGeneratedClip, describeRoles, type ClipContext } from './animation';
+import {
+  clipDataToThree,
+  exportModelWithClips,
+  readbackAnimations,
+  type AnimationReadback,
+} from './animationExport';
+import { evaluateClipAtTime } from './animationModel';
 import { buildAutoRig } from './autorig';
+import type { WeightScan } from './animationValidation';
+import { roleForBone } from './boneRoles';
 import {
   createDefaultTuning,
+  type AnimationClipData,
   type AnimationPlan,
+  type AnimationTarget,
   type AnimationTuning,
   type ModelAnimationInfo,
   type ModelBoneInfo,
@@ -37,35 +48,6 @@ export interface SkeletonMeshPayload {
   positions: number[];
   groups: Array<{ name?: string; indices: number[] }>;
   indices?: number[];
-}
-
-function roleForBone(name: string): SkeletonRole | null {
-  if (/left/i.test(name) || /左/.test(name)) {
-    if (/clavicle|shoulder|锁骨|肩/i.test(name)) return 'leftClavicle';
-    if (/upperarm|上臂/i.test(name)) return 'leftUpperArm';
-    if (/forearm|前臂/i.test(name)) return 'leftForearm';
-    if (/hand|手/i.test(name)) return 'leftHand';
-    if (/thigh|大腿/i.test(name)) return 'leftThigh';
-    if (/calf|shin|小腿/i.test(name)) return 'leftCalf';
-    if (/foot|脚/i.test(name)) return 'leftFoot';
-    if (/arm|臂/i.test(name)) return 'leftArm';
-    if (/leg|腿/i.test(name)) return 'leftLeg';
-  }
-  if (/right/i.test(name) || /右/.test(name)) {
-    if (/clavicle|shoulder|锁骨|肩/i.test(name)) return 'rightClavicle';
-    if (/upperarm|上臂/i.test(name)) return 'rightUpperArm';
-    if (/forearm|前臂/i.test(name)) return 'rightForearm';
-    if (/hand|手/i.test(name)) return 'rightHand';
-    if (/thigh|大腿/i.test(name)) return 'rightThigh';
-    if (/calf|shin|小腿/i.test(name)) return 'rightCalf';
-    if (/foot|脚/i.test(name)) return 'rightFoot';
-    if (/arm|臂/i.test(name)) return 'rightArm';
-    if (/leg|腿/i.test(name)) return 'rightLeg';
-  }
-  if (/head|neck|头|颈/i.test(name)) return 'head';
-  if (/hips|pelvis|髋|骨盆|root/i.test(name)) return 'hips';
-  if (/spine|torso|chest|躯干|脊柱/i.test(name)) return 'spine';
-  return null;
 }
 
 function disposeObject(root: THREE.Object3D): void {
@@ -114,6 +96,10 @@ export class ModelViewer {
 
   private mixer: THREE.AnimationMixer | null = null;
   private currentAction: THREE.AnimationAction | null = null;
+  /** 当前动作是否循环，供「开始」重建 Action 时复用。 */
+  private currentLoop = true;
+  /** 当前播放速度，复位后重新开始时保持原速度。 */
+  private currentSpeed = 1;
   private modelRoot: THREE.Group | null = null;
   private sourceGltfBuffer: ArrayBuffer | null = null;
   private modelName = '';
@@ -412,6 +398,16 @@ export class ModelViewer {
     if (this.mixer) this.mixer.timeScale = 1;
   }
 
+  /** 按片段创建 Action，统一循环与结束停留设置。 */
+  private createAction(clip: THREE.AnimationClip, loop: boolean): THREE.AnimationAction | null {
+    if (!this.mixer) return null;
+    const action = this.mixer.clipAction(clip);
+    action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    action.clampWhenFinished = !loop;
+    this.currentLoop = loop;
+    return action;
+  }
+
   /** 恢复根节点与所有骨骼的绑定姿态，避免上一次动画残留影响下一次生成。 */
   private restoreRestPose(): void {
     if (this.modelRoot) {
@@ -702,10 +698,10 @@ export class ModelViewer {
     report('应用动画', 88);
     await nextFrame();
     this.generatedClip = clip;
+    this.currentSpeed = plan.speed;
     this.mixer.timeScale = plan.speed;
-    const action = this.mixer.clipAction(clip);
-    action.setLoop(plan.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-    action.clampWhenFinished = !plan.loop;
+    const action = this.createAction(clip, plan.loop);
+    if (!action) return { played: false, reason: '动画混合器不可用' };
     action.reset().fadeIn(0.2).play();
     this.currentAction = action;
     report('生成完成', 100);
@@ -714,6 +710,184 @@ export class ModelViewer {
 
   getStructure(): SkeletonStructure | null {
     return this.structure;
+  }
+
+  /** 可供关键帧编辑选择的目标：优先骨骼，其次普通节点。 */
+  getAnimationTargets(): AnimationTarget[] {
+    const targets: AnimationTarget[] = this.bones.map((bone) => ({
+      id: bone.uuid,
+      name: bone.name || '(未命名)',
+      ...(roleForBone(bone.name) ? { role: roleForBone(bone.name) as SkeletonRole } : {}),
+      isBone: true,
+    }));
+    if (!this.modelRoot) return targets;
+
+    const known = new Set(targets.map((target) => target.id));
+    this.modelRoot.traverse((object) => {
+      if (object === this.modelRoot) return;
+      if (known.has(object.uuid)) return;
+      const nonNode = (object as THREE.Mesh).isMesh ||
+        (object as THREE.Sprite).isSprite ||
+        (object as THREE.Light).isLight ||
+        (object as THREE.Camera).isCamera;
+      if (nonNode || !object.name) return;
+      targets.push({
+        id: object.uuid,
+        name: object.name || '(未命名节点)',
+        isBone: false,
+      });
+    });
+    return targets;
+  }
+
+  /** 供预设动作复用的生成上下文。 */
+  getClipContext(): ClipContext | null {
+    if (!this.modelRoot) return null;
+    const nodeObjects: THREE.Object3D[] = [];
+    this.modelRoot.traverse((object) => nodeObjects.push(object));
+    return {
+      root: this.modelRoot,
+      bones: this.bones,
+      nodeObjects,
+      skinnedBoneIds: this.skinnedBoneIds,
+      initialPosition: this.initialPosition,
+      initialQuaternion: this.initialQuaternion,
+    };
+  }
+
+  /** 模型包围盒最长边，作为根位移的相对尺寸。 */
+  getModelSize(): number {
+    if (!this.modelRoot) return 1;
+    const box = new THREE.Box3().setFromObject(this.modelRoot);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    return Math.max(size.x, size.y, size.z) || 1;
+  }
+
+  /** 骨骼绑定姿态四元数（uuid → [x, y, z, w]）。 */
+  getBoneRestQuaternions(): Map<string, [number, number, number, number]> {
+    const map = new Map<string, [number, number, number, number]>();
+    for (const bone of this.bones) {
+      const rest = this.boneRest.get(bone);
+      if (rest) map.set(bone.uuid, rest.quaternion.toArray() as [number, number, number, number]);
+    }
+    return map;
+  }
+
+  /** 扫描蒙皮权重，检测权重崩溃与关节索引越界。 */
+  getWeightScan(): WeightScan | null {
+    if (!this.modelRoot) return null;
+    let meshes = 0;
+    let vertices = 0;
+    let badSum = 0;
+    let badIndex = 0;
+    let maxJointIndex = -1;
+    let maxJoints = 0;
+
+    this.modelRoot.traverse((object) => {
+      const mesh = object as THREE.SkinnedMesh;
+      if (!mesh.isSkinnedMesh) return;
+      const skinIndex = mesh.geometry.getAttribute('skinIndex');
+      const skinWeight = mesh.geometry.getAttribute('skinWeight');
+      if (!skinIndex || !skinWeight) return;
+      meshes += 1;
+      const jointCount = mesh.skeleton?.bones.length ?? 0;
+      maxJoints = Math.max(maxJoints, jointCount);
+      for (let vertex = 0; vertex < skinWeight.count; vertex += 1) {
+        vertices += 1;
+        let sum = 0;
+        for (let influence = 0; influence < 4; influence += 1) {
+          const weight = skinWeight.getComponent(vertex, influence);
+          sum += weight;
+          if (weight > 0) {
+            const index = skinIndex.getComponent(vertex, influence);
+            maxJointIndex = Math.max(maxJointIndex, index);
+            if (index < 0 || index >= jointCount) badIndex += 1;
+          }
+        }
+        if (Math.abs(sum - 1) > 0.01) badSum += 1;
+      }
+    });
+
+    if (!meshes) return null;
+    return { meshes, vertices, badSum, badIndex, maxJointIndex, maxJoints };
+  }
+
+  /** 读取节点当前的局部 TRS；用于把视口姿态写成关键帧。 */
+  getLocalTransform(nodeId: string): {
+    position: [number, number, number];
+    quaternion: [number, number, number, number];
+    scale: [number, number, number];
+  } | null {
+    if (!this.modelRoot) return null;
+    let found: THREE.Object3D | null = null;
+    this.modelRoot.traverse((object) => {
+      if (!found && object.uuid === nodeId) found = object;
+    });
+    if (!found) return null;
+    const node = found as THREE.Object3D;
+    return {
+      position: node.position.toArray() as [number, number, number],
+      quaternion: node.quaternion.toArray() as [number, number, number, number],
+      scale: node.scale.toArray() as [number, number, number],
+    };
+  }
+
+  /** 把片段的求值结果写回骨骼/节点局部 TRS，用于时间线擦洗预览。 */
+  applyClipAtTime(clip: AnimationClipData, time: number): void {
+    if (!this.modelRoot) return;
+    this.stopCurrentAction();
+    this.restoreRestPose();
+    const nodeMap = new Map<string, THREE.Object3D>();
+    this.modelRoot.traverse((object) => nodeMap.set(object.uuid, object));
+    for (const sample of evaluateClipAtTime(clip, time)) {
+      const node = nodeMap.get(sample.nodeId);
+      if (!node) continue;
+      if (sample.transformType === 'translation') {
+        node.position.fromArray(sample.value);
+      } else if (sample.transformType === 'scale') {
+        node.scale.fromArray(sample.value);
+      } else {
+        node.quaternion.fromArray(sample.value);
+      }
+    }
+    this.modelRoot.updateMatrixWorld(true);
+  }
+
+  /**
+   * 播放编辑器片段，用于套用预设 / 快速生成后立刻看到动作。
+   * 与 applyClipAtTime 的区别：这里是连续播放，而非定格单帧。
+   */
+  playClipData(clip: AnimationClipData): boolean {
+    if (!this.mixer || !this.modelRoot || !clip.channels.length) return false;
+    this.stopCurrentAction();
+    this.restoreRestPose();
+    const threeClip = clipDataToThree(clip);
+    this.generatedClip = threeClip;
+    this.currentSpeed = 1;
+    this.mixer.timeScale = 1;
+    const action = this.createAction(threeClip, clip.loop);
+    if (!action) return false;
+    action.reset().fadeIn(0.15).play();
+    this.currentAction = action;
+    return true;
+  }
+
+  /** 导出全部片段；导出前恢复绑定姿态，避免把预览姿态烘进网格。 */
+  async exportClips(
+    clips: AnimationClipData[],
+    binary: boolean,
+  ): Promise<ArrayBuffer | string> {
+    if (!this.modelRoot) throw new Error('请先载入模型');
+    this.stopCurrentAction();
+    this.restoreRestPose();
+    this.showSkeleton(false);
+    return exportModelWithClips(this.modelRoot, clips, { binary });
+  }
+
+  /** 回读导出的数据，核对动画与蒙皮是否真的写入。 */
+  async readback(data: ArrayBuffer | string): Promise<AnimationReadback> {
+    return readbackAnimations(data);
   }
 
   /** 导出当前模型；动画页会把刚生成的动作一并写入 GLB。 */
@@ -855,14 +1029,50 @@ export class ModelViewer {
     };
   }
 
+  /** 开始：从头播放当前动作；动作已被停止或复位时按已生成片段重建。 */
+  start(): boolean {
+    if (!this.mixer) return false;
+    let action = this.currentAction;
+    if (!action) {
+      if (!this.generatedClip) return false;
+      action = this.createAction(this.generatedClip, this.currentLoop);
+      if (!action) return false;
+      // 复位时重置过 mixer.timeScale，重建后恢复原播放速度。
+      this.mixer.timeScale = this.currentSpeed;
+      this.currentAction = action;
+    }
+    action.reset().play();
+    return true;
+  }
+
+  /** 暂停：冻结在当前帧。 */
   pause(): void {
     if (this.currentAction) this.currentAction.paused = true;
   }
 
+  /** 继续：从暂停处恢复播放。 */
   resume(): void {
     if (this.currentAction) this.currentAction.paused = false;
   }
 
+  /** 当前动作是否处于暂停状态，供按钮在「暂停 / 继续」之间切换。 */
+  isPaused(): boolean {
+    return Boolean(this.currentAction?.paused);
+  }
+
+  /** 停止：把当前动作定格在它的第一帧，动作本身仍保留以便继续播放。 */
+  stop(): void {
+    const action = this.currentAction;
+    if (!action || !this.mixer) return;
+    action.paused = true;
+    action.enabled = true;
+    // 确保权重已生效，否则淡入过程中的暂停可能只显示绑定姿态。
+    action.setEffectiveWeight(1);
+    action.time = 0;
+    this.mixer.update(0);
+  }
+
+  /** 复位：恢复模型的默认（绑定）姿态。 */
   reset(): void {
     this.stopCurrentAction();
     this.restoreRestPose();

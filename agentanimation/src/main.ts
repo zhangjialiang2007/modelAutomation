@@ -17,6 +17,11 @@ import {
   type SkeletonStructure,
 } from './types';
 import { ModelViewer } from './viewer';
+import {
+  initAnimationEditorView,
+  refreshAnimationEditor,
+  resetAnimationEditorExport,
+} from './animationEditorView';
 
 type TabName = 'skeleton' | 'animation';
 
@@ -122,8 +127,9 @@ const viewport = query('#viewport');
 const viewportHint = query('#viewportHint');
 const statusText = query('#statusText');
 const backendStatus = query('#backendStatus');
+const startBtn = query<HTMLButtonElement>('#startBtn');
 const pauseBtn = query<HTMLButtonElement>('#pauseBtn');
-const resumeBtn = query<HTMLButtonElement>('#resumeBtn');
+const stopBtn = query<HTMLButtonElement>('#stopBtn');
 const resetBtn = query<HTMLButtonElement>('#resetBtn');
 const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab'));
 const modelName = query('#modelName');
@@ -269,14 +275,23 @@ function updateUI(): void {
   }
   animationElements.status.textContent = bits.length ? bits.join(' · ') : '载入带骨架的模型后输入动作描述';
   animationElements.saveState.textContent = saveBadge(animation);
-  animationElements.saveBtn.disabled = !animation.processedBytes || busy;
+  animationElements.saveBtn.disabled = !animation.structure || busy;
   animationElements.saveHint.textContent = animation.animationResult
     ? '动画已生成，可下载包含动画的 GLB。'
     : '动画生成后，可下载包含动画的 GLB。';
 
-  pauseBtn.disabled = !animation.animationResult || busy;
-  resumeBtn.disabled = !animation.animationResult || busy;
-  resetBtn.disabled = !animation.animationResult || busy;
+  syncPlaybackButtons();
+}
+
+/** 同步三维演示场景的播放按钮：动画页有动作时才可操作，暂停中按钮显示「继续」。 */
+function syncPlaybackButtons(): void {
+  const hasAction = activeTab === 'animation' && Boolean(states.animation.animationResult);
+  const disabled = !hasAction || busy;
+  startBtn.disabled = disabled;
+  pauseBtn.disabled = disabled;
+  stopBtn.disabled = disabled;
+  resetBtn.disabled = disabled;
+  pauseBtn.textContent = viewer.isPaused() ? '继续' : '暂停';
 }
 
 function renderModelInfo(info: ModelInfo | null): void {
@@ -355,6 +370,7 @@ async function loadModelIntoViewer(tab: TabName): Promise<void> {
   viewportHint.hidden = true;
   viewer.showSkeleton(tab === 'skeleton');
   renderActiveInfo();
+  refreshAnimationEditor();
   updateUI();
 }
 
@@ -389,6 +405,7 @@ async function loadFile(file: File, tab: TabName): Promise<void> {
     state.tuning = createDefaultTuning();
     state.savedName = '';
     elements[tab].input.value = '';
+    resetAnimationEditorExport();
     if (tab === 'skeleton') syncSkeletonDescriptionWithPose();
     currentAction.textContent = '—';
     activeTab = tab;
@@ -482,7 +499,7 @@ for (const tab of ['skeleton', 'animation'] as TabName[]) {
     const file = event.dataTransfer?.files[0];
     if (file) void loadFile(file, tab);
   });
-  el.saveBtn.addEventListener('click', () => downloadModel(tab));
+  if (tab === 'skeleton') el.saveBtn.addEventListener('click', () => downloadModel(tab));
 }
 
 tabButtons.forEach((button) => {
@@ -714,22 +731,40 @@ animationElements.resetBtn.addEventListener('click', () => {
   });
 });
 
-pauseBtn.addEventListener('click', () => {
-  viewer.pause();
-  setStatus('动画已暂停');
+startBtn.addEventListener('click', () => {
+  if (!viewer.start()) {
+    setStatus('当前没有可播放的动作', true);
+    return;
+  }
+  syncPlaybackButtons();
+  setStatus('动画已开始播放');
 });
 
-resumeBtn.addEventListener('click', () => {
-  viewer.resume();
-  setStatus('动画继续播放');
+// 暂停与继续复用同一个按钮：暂停后文案变为「继续」。
+pauseBtn.addEventListener('click', () => {
+  if (viewer.isPaused()) {
+    viewer.resume();
+    setStatus('动画继续播放');
+  } else {
+    viewer.pause();
+    setStatus('动画已暂停');
+  }
+  syncPlaybackButtons();
+});
+
+stopBtn.addEventListener('click', () => {
+  viewer.stop();
+  syncPlaybackButtons();
+  setStatus('动画已停止，定格在当前动作第一帧');
 });
 
 resetBtn.addEventListener('click', () => {
   viewer.reset();
-  currentAction.textContent = '—';
-  setStatus('动画已复位');
+  syncPlaybackButtons();
+  setStatus('动画已复位为模型默认姿态');
 });
 
+initAnimationEditorView(viewer, { setStatus });
 renderActiveInfo();
 updateUI();
 void updateBackendStatus();

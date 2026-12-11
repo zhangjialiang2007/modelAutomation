@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { roleForBone } from './boneRoles';
 import {
   createDefaultTuning,
   HUMANOID_SKELETON_ROLES,
@@ -388,6 +389,78 @@ function parentSpaceAxis(bone: THREE.Bone, mode: AxisMode): THREE.Vector3 {
   return worldAxis.normalize().applyQuaternion(parentQuaternion);
 }
 
+/** 把世界坐标轴转换到骨骼父节点的局部空间，供父空间叠加旋转使用。 */
+function worldAxisInParentSpace(bone: THREE.Object3D, worldAxis: THREE.Vector3): THREE.Vector3 {
+  const axis = worldAxis.clone().normalize();
+  if (!bone.parent) return axis;
+  return axis.applyQuaternion(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+}
+
+/** 骨骼指向子骨骼的世界方向，用于判断左右手臂的展开朝向。 */
+function boneWorldDirection(bone: THREE.Bone): THREE.Vector3 {
+  const head = bone.getWorldPosition(new THREE.Vector3());
+  const childBone = bone.children.find((child) => (child as THREE.Bone).isBone) as THREE.Bone | undefined;
+  const tail = childBone
+    ? childBone.getWorldPosition(new THREE.Vector3())
+    : head.clone().add(new THREE.Vector3(0, 1, 0));
+  const direction = tail.sub(head);
+  return direction.lengthSq() < 1e-8 ? new THREE.Vector3(0, 1, 0) : direction.normalize();
+}
+
+/**
+ * 上臂自然姿态：把当前世界朝向精确旋转到垂直向下（lift 抬起）。
+ * 用实际方向求最短弧，兼容 T-Pose / A-Pose 等不同绑定姿态。
+ */
+function armRestPose(bone: THREE.Bone, lift: number): THREE.Quaternion {
+  const direction = boneWorldDirection(bone);
+  const side = direction.x >= 0 ? 1 : -1;
+  // target 为向下，lift 越大越向侧上方抬起；side 决定外展到身体哪一侧
+  const target = new THREE.Vector3(Math.sin(lift) * side, -Math.cos(lift), 0).normalize();
+  const worldDelta = new THREE.Quaternion().setFromUnitVectors(direction, target);
+  const localDelta = bone.parent
+    ? bone.parent
+        .getWorldQuaternion(new THREE.Quaternion())
+        .invert()
+        .multiply(worldDelta)
+        .multiply(bone.parent.getWorldQuaternion(new THREE.Quaternion()))
+    : worldDelta;
+  return localDelta.multiply(bone.quaternion);
+}
+
+/** 手臂前后摆动轴：世界 X 轴（左右方向），避免沿手臂自身轴扭转。 */
+function armSwingAxis(bone: THREE.Bone): THREE.Vector3 {
+  return worldAxisInParentSpace(bone, new THREE.Vector3(1, 0, 0));
+}
+
+/** 肘部自然弯曲角度（弧度），让下垂的手臂不显得僵直。 */
+const ELBOW_BEND_ANGLE = Math.PI * 0.11;
+
+/**
+ * 前臂自然姿态：绕肘轴向前弯曲。
+ * 只做弯曲，不做手掌内旋（roll），避免掌心朝向异常。
+ */
+function forearmRestPose(bone: THREE.Bone, bend: number): THREE.Quaternion {
+  const side = boneWorldDirection(bone).x >= 0 ? 1 : -1;
+  // 世界 Y 轴转父空间即肘部前后弯曲轴，朝身体前方弯
+  const elbowAxis = worldAxisInParentSpace(bone, new THREE.Vector3(0, 1, 0));
+  const bendRotation = new THREE.Quaternion().setFromAxisAngle(elbowAxis, -side * bend);
+  return bendRotation.multiply(bone.quaternion);
+}
+
+/** 上臂角色集合，用于识别需要自然下垂的手臂骨骼。 */
+const UPPER_ARM_ROLES = new Set<string>(['leftUpperArm', 'rightUpperArm', 'leftArm', 'rightArm']);
+
+/** 前臂角色集合，用于识别需要自然弯曲的肘部骨骼。 */
+const FOREARM_ROLES = new Set<string>(['leftForearm', 'rightForearm', 'leftForeArm', 'rightForeArm']);
+
+function isUpperArmBone(bone: THREE.Bone): boolean {
+  return UPPER_ARM_ROLES.has(roleForBone(bone.name) ?? '');
+}
+
+function isForearmBone(bone: THREE.Bone): boolean {
+  return FOREARM_ROLES.has(roleForBone(bone.name) ?? '');
+}
+
 export interface ClipContext {
   root: THREE.Object3D;
   bones: THREE.Bone[];
@@ -502,9 +575,8 @@ export function createGeneratedClip(
     return candidates[0] ?? null;
   };
 
-  /** 把手臂静态抬升角度叠加到绑定姿态上。 */
-  const armRest = (bone: THREE.Bone, axis: THREE.Vector3): THREE.Quaternion =>
-    new THREE.Quaternion().setFromAxisAngle(axis, tuning.lift).multiply(bone.quaternion);
+  /** 把手臂静态抬升角度叠加到自然下垂姿态上。 */
+  const armRest = (bone: THREE.Bone): THREE.Quaternion => armRestPose(bone, tuning.lift);
 
   if (plan.mode === 'node') {
     const node = selectNode();
@@ -528,12 +600,12 @@ export function createGeneratedClip(
   } else {
   switch (plan.action) {
     case 'wave': {
-      const arm =
-        selectBones(/arm|shoulder|upperarm|臂|肩/i, 1)[0] ?? selectBones(/hand|手/i, 1)[0];
+      const arm = selectBones(/arm|shoulder|upperarm|臂|肩/i, 8).find(isUpperArmBone);
       if (!arm) return null;
-      const axis = parentSpaceAxis(arm, 'swing');
+      // 挥手：上臂先抬到斜上方（约 135°），再绕世界垂直轴左右摆动
+      const rest = armRestPose(arm, Math.PI * 0.75 + tuning.lift);
       addBoneRotation(
-        { bone: arm, axis, rest: armRest(arm, axis) },
+        { bone: arm, axis: worldAxisInParentSpace(arm, new THREE.Vector3(0, 1, 0)), rest },
         (p) => Math.sin(p * Math.PI * 4) * 0.5 * tuning.amplitude,
       );
       break;
@@ -542,8 +614,11 @@ export function createGeneratedClip(
     case 'run': {
       const amplitude = plan.action === 'run' ? 0.55 : 0.35;
       const frequency = Math.PI * (plan.action === 'run' ? 6 : 4);
-      const legBones = selectBones(/leg|thigh|calf|foot|腿|脚/i, 4);
-      const armBones = selectBones(/arm|shoulder|臂|肩/i, 4);
+      const legBones = selectBones(/leg|thigh|calf|foot|腿|脚/i, 6);
+      // 只驱动上臂：前臂/手跟随父级，避免局部旋转叠加两次导致手臂折断
+      let armBones = selectBones(/arm|shoulder|臂|肩/i, 8).filter(isUpperArmBone);
+      if (!armBones.length) armBones = selectBones(/upper_?arm|上臂/i, 2);
+      armBones = armBones.slice(0, 2);
       if (!legBones.length && !armBones.length) return null;
 
       legBones.forEach((bone, index) => {
@@ -553,10 +628,9 @@ export function createGeneratedClip(
         );
       });
       armBones.forEach((bone, index) => {
-        const axis = parentSpaceAxis(bone, 'parentX');
         addBoneRotation(
-          { bone, axis, rest: armRest(bone, axis) },
-          (p) => -Math.sin(p * frequency + index * Math.PI) * amplitude * 0.7 * tuning.amplitude,
+          { bone, axis: armSwingAxis(bone), rest: armRest(bone) },
+          (p) => -Math.sin(p * frequency + index * Math.PI) * amplitude * 0.9 * tuning.amplitude,
         );
       });
       break;
@@ -574,6 +648,20 @@ export function createGeneratedClip(
       break;
     }
   }
+  }
+
+  // 未被动作驱动的手臂补上自然姿态：上臂下垂、前臂自然弯曲，避免停在 T-Pose
+  for (const bone of bones) {
+    if (usedNames.has(`${bone.uuid}.quaternion`)) continue;
+    let rest: THREE.Quaternion | null = null;
+    if (isUpperArmBone(bone)) rest = armRestPose(bone, tuning.lift);
+    else if (isForearmBone(bone)) rest = forearmRestPose(bone, ELBOW_BEND_ANGLE);
+    if (!rest) continue;
+    const values: number[] = [];
+    for (let index = 0; index < times.length; index += 1) {
+      values.push(rest.x, rest.y, rest.z, rest.w);
+    }
+    addTrack(new THREE.QuaternionKeyframeTrack(`${bone.uuid}.quaternion`, times, values));
   }
 
   if (tracks.length === 0) return null;
