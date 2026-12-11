@@ -2,7 +2,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { applyStructureFeedback, createGeneratedClip, describeRoles, type ClipContext } from './animation';
+import {
+  applyStructureFeedback,
+  createGeneratedClip,
+  describeRoles,
+  hasArmStructureFallback,
+  type BoneRestTransform,
+  type ClipContext,
+} from './animation';
 import {
   clipDataToThree,
   exportModelWithClips,
@@ -470,6 +477,11 @@ export class ModelViewer {
         restQuaternion: bone.quaternion.toArray() as [number, number, number, number],
       }));
 
+    // 名称无法识别手臂时按骨骼树兜底，界面需要让用户知道这部分不是按命名识别的
+    const fallbackArms =
+      this.modelRoot && hasArmStructureFallback(this.bones, this.modelRoot, this.getBoneRestTransforms());
+    const structureMessage = fallbackArms ? `${message}（部分手臂骨骼按结构识别）` : message;
+
     return {
       version,
       roles: Array.from(new Set(boneSummaries.map((item) => item.role))),
@@ -479,7 +491,7 @@ export class ModelViewer {
       preferredArm,
       armOffset,
       legScale,
-      message,
+      message: structureMessage,
     };
   }
 
@@ -683,6 +695,7 @@ export class ModelViewer {
         skinnedBoneIds: this.skinnedBoneIds,
         initialPosition: this.initialPosition,
         initialQuaternion: this.initialQuaternion,
+        boneRest: this.getBoneRestTransforms(),
       },
       tuning,
     );
@@ -752,7 +765,23 @@ export class ModelViewer {
       skinnedBoneIds: this.skinnedBoneIds,
       initialPosition: this.initialPosition,
       initialQuaternion: this.initialQuaternion,
+      boneRest: this.getBoneRestTransforms(),
     };
+  }
+
+  /** 骨骼绑定变换（uuid → 局部变换），供姿态计算与当前播放状态解耦。 */
+  getBoneRestTransforms(): Map<string, BoneRestTransform> {
+    const map = new Map<string, BoneRestTransform>();
+    for (const bone of this.bones) {
+      const rest = this.boneRest.get(bone);
+      if (!rest) continue;
+      map.set(bone.uuid, {
+        position: rest.position.toArray() as [number, number, number],
+        quaternion: rest.quaternion.toArray() as [number, number, number, number],
+        scale: rest.scale.toArray() as [number, number, number],
+      });
+    }
+    return map;
   }
 
   /** 模型包围盒最长边，作为根位移的相对尺寸。 */

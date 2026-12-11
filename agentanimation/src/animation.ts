@@ -389,76 +389,186 @@ function parentSpaceAxis(bone: THREE.Bone, mode: AxisMode): THREE.Vector3 {
   return worldAxis.normalize().applyQuaternion(parentQuaternion);
 }
 
-/** 把世界坐标轴转换到骨骼父节点的局部空间，供父空间叠加旋转使用。 */
-function worldAxisInParentSpace(bone: THREE.Object3D, worldAxis: THREE.Vector3): THREE.Vector3 {
-  const axis = worldAxis.clone().normalize();
-  if (!bone.parent) return axis;
-  return axis.applyQuaternion(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
-}
-
-/** 骨骼指向子骨骼的世界方向，用于判断左右手臂的展开朝向。 */
-function boneWorldDirection(bone: THREE.Bone): THREE.Vector3 {
-  const head = bone.getWorldPosition(new THREE.Vector3());
-  const childBone = bone.children.find((child) => (child as THREE.Bone).isBone) as THREE.Bone | undefined;
-  const tail = childBone
-    ? childBone.getWorldPosition(new THREE.Vector3())
-    : head.clone().add(new THREE.Vector3(0, 1, 0));
-  const direction = tail.sub(head);
-  return direction.lengthSq() < 1e-8 ? new THREE.Vector3(0, 1, 0) : direction.normalize();
+/** 骨骼绑定变换；键为骨骼 uuid，用于在任意播放状态下重算绑定姿态。 */
+export interface BoneRestTransform {
+  position: [number, number, number];
+  quaternion: [number, number, number, number];
+  scale: [number, number, number];
 }
 
 /**
- * 上臂自然姿态：把当前世界朝向精确旋转到垂直向下（lift 抬起）。
- * 用实际方向求最短弧，兼容 T-Pose / A-Pose 等不同绑定姿态。
+ * 以绑定变换重建骨骼的世界姿态。
+ * 直接读场景当前姿态会把上一次动画的残留角度带进来，因此这里只用绑定数据；
+ * 坐标系以模型根节点为原点，手臂「竖直向下」即根节点局部 -Y。
  */
-function armRestPose(bone: THREE.Bone, lift: number): THREE.Quaternion {
-  const direction = boneWorldDirection(bone);
-  const side = direction.x >= 0 ? 1 : -1;
-  // target 为向下，lift 越大越向侧上方抬起；side 决定外展到身体哪一侧
-  const target = new THREE.Vector3(Math.sin(lift) * side, -Math.cos(lift), 0).normalize();
-  const worldDelta = new THREE.Quaternion().setFromUnitVectors(direction, target);
-  const localDelta = bone.parent
-    ? bone.parent
-        .getWorldQuaternion(new THREE.Quaternion())
-        .invert()
-        .multiply(worldDelta)
-        .multiply(bone.parent.getWorldQuaternion(new THREE.Quaternion()))
-    : worldDelta;
-  return localDelta.multiply(bone.quaternion);
+class RestPose {
+  private readonly cache = new Map<string, THREE.Matrix4>();
+
+  constructor(
+    private readonly root: THREE.Object3D,
+    private readonly rest?: Map<string, BoneRestTransform>,
+  ) {}
+
+  matrix(object: THREE.Object3D): THREE.Matrix4 {
+    const cached = this.cache.get(object.uuid);
+    if (cached) return cached;
+
+    const rest = this.rest?.get(object.uuid);
+    const local = rest
+      ? new THREE.Matrix4().compose(
+          new THREE.Vector3().fromArray(rest.position),
+          new THREE.Quaternion().fromArray(rest.quaternion),
+          new THREE.Vector3().fromArray(rest.scale),
+        )
+      : new THREE.Matrix4().compose(object.position, object.quaternion, object.scale);
+    const parent = object.parent;
+    const world = parent && parent !== this.root
+      ? new THREE.Matrix4().multiplyMatrices(this.matrix(parent), local)
+      : local;
+    this.cache.set(object.uuid, world);
+    return world;
+  }
+
+  position(object: THREE.Object3D): THREE.Vector3 {
+    return new THREE.Vector3().setFromMatrixPosition(this.matrix(object));
+  }
+
+  quaternion(object: THREE.Object3D): THREE.Quaternion {
+    return new THREE.Quaternion().setFromRotationMatrix(this.matrix(object));
+  }
+
+  /** 骨骼自身的绑定局部四元数。 */
+  localQuaternion(object: THREE.Object3D): THREE.Quaternion {
+    const rest = this.rest?.get(object.uuid);
+    return rest ? new THREE.Quaternion().fromArray(rest.quaternion) : object.quaternion.clone();
+  }
+
+  /** 骨骼指向子骨骼的绑定世界方向。 */
+  direction(bone: THREE.Bone): THREE.Vector3 {
+    const head = this.position(bone);
+    const child = bone.children.find((item) => (item as THREE.Bone).isBone);
+    const tail = child ? this.position(child) : head.clone().add(new THREE.Vector3(0, 1, 0));
+    const direction = tail.sub(head);
+    return direction.lengthSq() < 1e-8 ? new THREE.Vector3(0, 1, 0) : direction.normalize();
+  }
+
+  /** 世界坐标轴转换到骨骼父节点的绑定空间。 */
+  axisInParentSpace(bone: THREE.Object3D, worldAxis: THREE.Vector3): THREE.Vector3 {
+    const axis = worldAxis.clone().normalize();
+    if (!bone.parent) return axis;
+    return axis.applyQuaternion(this.quaternion(bone.parent).invert()).normalize();
+  }
 }
 
-/** 手臂前后摆动轴：世界 X 轴（左右方向），避免沿手臂自身轴扭转。 */
-function armSwingAxis(bone: THREE.Bone): THREE.Vector3 {
-  return worldAxisInParentSpace(bone, new THREE.Vector3(1, 0, 0));
-}
-
-/** 肘部自然弯曲角度（弧度），让下垂的手臂不显得僵直。 */
-const ELBOW_BEND_ANGLE = Math.PI * 0.11;
-
-/**
- * 前臂自然姿态：绕肘轴向前弯曲。
- * 只做弯曲，不做手掌内旋（roll），避免掌心朝向异常。
- */
-function forearmRestPose(bone: THREE.Bone, bend: number): THREE.Quaternion {
-  const side = boneWorldDirection(bone).x >= 0 ? 1 : -1;
-  // 世界 Y 轴转父空间即肘部前后弯曲轴，朝身体前方弯
-  const elbowAxis = worldAxisInParentSpace(bone, new THREE.Vector3(0, 1, 0));
-  const bendRotation = new THREE.Quaternion().setFromAxisAngle(elbowAxis, -side * bend);
-  return bendRotation.multiply(bone.quaternion);
-}
-
-/** 上臂角色集合，用于识别需要自然下垂的手臂骨骼。 */
+/** 上臂角色集合，含旧版整臂角色。 */
 const UPPER_ARM_ROLES = new Set<string>(['leftUpperArm', 'rightUpperArm', 'leftArm', 'rightArm']);
+/** 前臂角色集合。 */
+const FOREARM_ROLES = new Set<string>(['leftForearm', 'rightForearm']);
+/** 手部角色集合。 */
+const HAND_ROLES = new Set<string>(['leftHand', 'rightHand']);
 
-/** 前臂角色集合，用于识别需要自然弯曲的肘部骨骼。 */
-const FOREARM_ROLES = new Set<string>(['leftForearm', 'rightForearm', 'leftForeArm', 'rightForeArm']);
-
-function isUpperArmBone(bone: THREE.Bone): boolean {
-  return UPPER_ARM_ROLES.has(roleForBone(bone.name) ?? '');
+/** 外展方向：世界 x 符号决定左右，镜像骨架的父级行列式为负需要翻转。 */
+function armSide(bone: THREE.Bone, pose: RestPose): number {
+  const direction = pose.direction(bone);
+  const mirrored = bone.parent ? pose.matrix(bone.parent).determinant() < 0 : false;
+  return (direction.x >= 0 ? 1 : -1) * (mirrored ? -1 : 1);
 }
 
-function isForearmBone(bone: THREE.Bone): boolean {
-  return FOREARM_ROLES.has(roleForBone(bone.name) ?? '');
+/** 手臂目标朝向：竖直向下，lift 越大越向身体外侧抬起。 */
+function armTarget(bone: THREE.Bone, lift: number, pose: RestPose): THREE.Vector3 {
+  const side = armSide(bone, pose);
+  return new THREE.Vector3(Math.sin(lift) * side, -Math.cos(lift), 0).normalize();
+}
+
+/**
+ * 上臂自然姿态：绕肩关节把绑定方向精确旋转到目标朝向。
+ * 只在肩关节旋转，前臂与手跟随上臂，因此手臂不会在肩与肘之间形成过渡弧线。
+ */
+function armRestPose(bone: THREE.Bone, lift: number, pose: RestPose): THREE.Quaternion {
+  const worldDelta = new THREE.Quaternion().setFromUnitVectors(
+    pose.direction(bone),
+    armTarget(bone, lift, pose),
+  );
+  const parentWorld = bone.parent ? pose.quaternion(bone.parent) : new THREE.Quaternion();
+  const localDelta = parentWorld.clone().invert().multiply(worldDelta).multiply(parentWorld);
+  return localDelta.multiply(pose.localQuaternion(bone));
+}
+
+/**
+ * 前臂自然姿态：对齐到与上臂相同的目标朝向，彻底取消绑定姿势里的肘部弯曲。
+ * 返回的仍是前臂相对上臂的局部旋转，因此摆臂/抬臂时整条手臂保持共线。
+ */
+function forearmRestPose(
+  upperArm: THREE.Bone,
+  forearm: THREE.Bone,
+  lift: number,
+  pose: RestPose,
+  upperLocal: THREE.Quaternion,
+): THREE.Quaternion {
+  const worldDelta = new THREE.Quaternion().setFromUnitVectors(
+    pose.direction(forearm),
+    armTarget(upperArm, lift, pose),
+  );
+  const upperWorld = pose.quaternion(upperArm).multiply(upperLocal);
+  return upperWorld.clone().invert().multiply(worldDelta).multiply(pose.quaternion(forearm));
+}
+
+/** 把一条向外的骨骼链首段记为上臂，其后依次为前臂与手。 */
+function assignArmChain(
+  start: THREE.Bone,
+  side: 'left' | 'right',
+  roles: Map<string, SkeletonRole>,
+): void {
+  const chain: THREE.Bone[] = [];
+  let current: THREE.Bone | undefined = start;
+  while (current && chain.length < 3 && !roles.has(current.uuid)) {
+    chain.push(current);
+    current = current.children.find((item) => (item as THREE.Bone).isBone) as THREE.Bone | undefined;
+  }
+  const [upperArm, forearm, hand] = chain;
+  if (upperArm) roles.set(upperArm.uuid, side === 'left' ? 'leftUpperArm' : 'rightUpperArm');
+  if (forearm) roles.set(forearm.uuid, side === 'left' ? 'leftForearm' : 'rightForearm');
+  if (hand) roles.set(hand.uuid, side === 'left' ? 'leftHand' : 'rightHand');
+}
+
+/** 解析骨骼角色：先按名称识别，识别不到的手臂再从躯干向外侧延伸的骨骼链兜底。 */
+function resolveRoles(bones: THREE.Bone[], pose: RestPose): Map<string, SkeletonRole> {
+  const roles = new Map<string, SkeletonRole>();
+  for (const bone of bones) {
+    const role = roleForBone(bone.name);
+    if (role) roles.set(bone.uuid, role);
+  }
+
+  for (const torso of bones) {
+    if (roles.get(torso.uuid) !== 'spine') continue;
+    const center = pose.position(torso);
+    const children = torso.children.filter((item) => (item as THREE.Bone).isBone) as THREE.Bone[];
+    const unknown = children.filter((child) => !roles.has(child.uuid));
+    if (!unknown.length) continue;
+    const left = unknown
+      .filter((child) => pose.position(child).x < center.x - 1e-5)
+      .sort((a, b) => pose.position(a).x - pose.position(b).x)[0];
+    const right = unknown
+      .filter((child) => pose.position(child).x > center.x + 1e-5)
+      .sort((a, b) => pose.position(b).x - pose.position(a).x)[0];
+    if (left) assignArmChain(left, 'left', roles);
+    if (right) assignArmChain(right, 'right', roles);
+  }
+  return roles;
+}
+
+/** 是否存在按骨骼树兜底识别的手臂骨骼（用于界面提示）。 */
+export function hasArmStructureFallback(
+  bones: THREE.Bone[],
+  root: THREE.Object3D,
+  boneRest?: Map<string, BoneRestTransform>,
+): boolean {
+  const roles = resolveRoles(bones, new RestPose(root, boneRest));
+  return bones.some((bone) => {
+    if (roleForBone(bone.name)) return false;
+    const role = roles.get(bone.uuid) ?? '';
+    return UPPER_ARM_ROLES.has(role) || FOREARM_ROLES.has(role) || HAND_ROLES.has(role);
+  });
 }
 
 export interface ClipContext {
@@ -470,6 +580,8 @@ export interface ClipContext {
   skinnedBoneIds: Set<string>;
   initialPosition: THREE.Vector3;
   initialQuaternion: THREE.Quaternion;
+  /** 骨骼绑定变换（键为 uuid），用于与当前播放姿态解耦。 */
+  boneRest?: Map<string, BoneRestTransform>;
 }
 
 /**
@@ -482,9 +594,12 @@ export function createGeneratedClip(
   context: ClipContext,
   tuning: AnimationTuning = createDefaultTuning(),
 ): THREE.AnimationClip | null {
-  const { root, bones, nodeObjects, skinnedBoneIds, initialPosition, initialQuaternion } = context;
+  const { root, bones, nodeObjects, skinnedBoneIds, initialPosition, initialQuaternion, boneRest } = context;
   if (plan.action === 'stop') return null;
 
+  // 以绑定姿态为基准计算自然姿态，避免读到正在播放的动画姿态
+  const pose = new RestPose(root, boneRest);
+  const roles = resolveRoles(bones, pose);
   const times = makeTimes(plan.duration);
   const tracks: THREE.KeyframeTrack[] = [];
   const usedNames = new Set<string>();
@@ -575,8 +690,21 @@ export function createGeneratedClip(
     return candidates[0] ?? null;
   };
 
-  /** 把手臂静态抬升角度叠加到自然下垂姿态上。 */
-  const armRest = (bone: THREE.Bone): THREE.Quaternion => armRestPose(bone, tuning.lift);
+  /** 上臂骨骼，优先参与蒙皮，并按反馈的左右偏好排序。 */
+  const upperArmBones = (): THREE.Bone[] => {
+    const matched = bones.filter((bone) => UPPER_ARM_ROLES.has(roles.get(bone.uuid) ?? ''));
+    const skinned = matched.filter((bone) => skinnedBoneIds.has(bone.uuid));
+    const pool = skinned.length ? skinned : matched;
+    if (tuning.armSide !== 'auto') {
+      const side = tuning.armSide === 'left' ? 'left' : 'right';
+      pool.sort(
+        (a, b) =>
+          Number(!(roles.get(a.uuid) ?? '').toLowerCase().startsWith(side)) -
+          Number(!(roles.get(b.uuid) ?? '').toLowerCase().startsWith(side)),
+      );
+    }
+    return pool;
+  };
 
   if (plan.mode === 'node') {
     const node = selectNode();
@@ -600,12 +728,15 @@ export function createGeneratedClip(
   } else {
   switch (plan.action) {
     case 'wave': {
-      const arm = selectBones(/arm|shoulder|upperarm|臂|肩/i, 8).find(isUpperArmBone);
+      const arm = upperArmBones()[0];
       if (!arm) return null;
-      // 挥手：上臂先抬到斜上方（约 135°），再绕世界垂直轴左右摆动
-      const rest = armRestPose(arm, Math.PI * 0.75 + tuning.lift);
+      // 挥手：从竖直下垂基线抬到斜上方（约 135°），再绕竖直轴左右摆动
       addBoneRotation(
-        { bone: arm, axis: worldAxisInParentSpace(arm, new THREE.Vector3(0, 1, 0)), rest },
+        {
+          bone: arm,
+          axis: pose.axisInParentSpace(arm, new THREE.Vector3(0, 1, 0)),
+          rest: armRestPose(arm, Math.PI * 0.75 + tuning.lift, pose),
+        },
         (p) => Math.sin(p * Math.PI * 4) * 0.5 * tuning.amplitude,
       );
       break;
@@ -615,21 +746,24 @@ export function createGeneratedClip(
       const amplitude = plan.action === 'run' ? 0.55 : 0.35;
       const frequency = Math.PI * (plan.action === 'run' ? 6 : 4);
       const legBones = selectBones(/leg|thigh|calf|foot|腿|脚/i, 6);
-      // 只驱动上臂：前臂/手跟随父级，避免局部旋转叠加两次导致手臂折断
-      let armBones = selectBones(/arm|shoulder|臂|肩/i, 8).filter(isUpperArmBone);
-      if (!armBones.length) armBones = selectBones(/upper_?arm|上臂/i, 2);
-      armBones = armBones.slice(0, 2);
+      // 只驱动上臂：前臂/手跟随父级并补上绑定姿态，避免局部旋转叠加两次导致手臂折断
+      const armBones = upperArmBones().slice(0, 2);
       if (!legBones.length && !armBones.length) return null;
 
       legBones.forEach((bone, index) => {
         addBoneRotation(
-          { bone, axis: parentSpaceAxis(bone, 'parentX'), rest: bone.quaternion.clone() },
+          { bone, axis: parentSpaceAxis(bone, 'parentX'), rest: pose.localQuaternion(bone) },
           (p) => Math.sin(p * frequency + index * Math.PI) * amplitude * tuning.amplitude,
         );
       });
       armBones.forEach((bone, index) => {
         addBoneRotation(
-          { bone, axis: armSwingAxis(bone), rest: armRest(bone) },
+          {
+            bone,
+            // 以世界 X 轴为摆臂轴，手臂在竖直下垂基线上前后摆动
+            axis: pose.axisInParentSpace(bone, new THREE.Vector3(1, 0, 0)),
+            rest: armRestPose(bone, tuning.lift, pose),
+          },
           (p) => -Math.sin(p * frequency + index * Math.PI) * amplitude * 0.9 * tuning.amplitude,
         );
       });
@@ -650,12 +784,23 @@ export function createGeneratedClip(
   }
   }
 
-  // 未被动作驱动的手臂补上自然姿态：上臂下垂、前臂自然弯曲，避免停在 T-Pose
+  // 未被动作驱动的手臂补上自然姿态：上臂绕肩关节下垂，前臂对齐同一朝向，
+  // 手沿用绑定旋转，整条手臂保持共线且清掉上一条动画的残留姿态。
   for (const bone of bones) {
     if (usedNames.has(`${bone.uuid}.quaternion`)) continue;
+    const role = roles.get(bone.uuid) ?? '';
+    const parent = bone.parent as THREE.Bone | null;
+    const upperArm = parent && parent.isBone && UPPER_ARM_ROLES.has(roles.get(parent.uuid) ?? '')
+      ? parent
+      : null;
     let rest: THREE.Quaternion | null = null;
-    if (isUpperArmBone(bone)) rest = armRestPose(bone, tuning.lift);
-    else if (isForearmBone(bone)) rest = forearmRestPose(bone, ELBOW_BEND_ANGLE);
+    if (UPPER_ARM_ROLES.has(role)) {
+      rest = armRestPose(bone, tuning.lift, pose);
+    } else if (FOREARM_ROLES.has(role) && upperArm) {
+      rest = forearmRestPose(upperArm, bone, tuning.lift, pose, armRestPose(upperArm, tuning.lift, pose));
+    } else if (FOREARM_ROLES.has(role) || HAND_ROLES.has(role)) {
+      rest = pose.localQuaternion(bone);
+    }
     if (!rest) continue;
     const values: number[] = [];
     for (let index = 0; index < times.length; index += 1) {
