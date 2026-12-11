@@ -1078,6 +1078,16 @@ export class ModelViewer {
     this.restoreRestPose();
   }
 
+  /** 清空已生成的动画并恢复绑定姿态：重置动画页时丢弃旧片段，避免「开始」重新播放。 */
+  clearGeneratedAnimation(): void {
+    this.stopCurrentAction();
+    this.generatedClip = null;
+    this.currentLoop = true;
+    this.currentSpeed = 1;
+    if (this.mixer) this.mixer.timeScale = 1;
+    this.restoreRestPose();
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.frameId);
     this.resizeObserver.disconnect();

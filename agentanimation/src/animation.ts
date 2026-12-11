@@ -291,16 +291,16 @@ export function applyFeedback(
     };
   }
 
+  // 改进只能在前一次结果上增量累加；回退类措辞不再修改参数，统一引导到「重置」。
+  if (/重新|重置|恢复默认/.test(text)) {
+    return { plan, tuning, message: '改进只能继续增量调整，如需清空请点击重置' };
+  }
+
   const nextPlan = { ...plan };
-  let nextTuning = { ...tuning };
+  const nextTuning = { ...tuning };
   const changes: string[] = [];
   const clamp = THREE.MathUtils.clamp;
 
-  if (/重新|重置|恢复默认/.test(text)) {
-    nextTuning = createDefaultTuning();
-    nextPlan.speed = 1;
-    changes.push('已重置改进');
-  }
   if (/幅度大|大一点|夸张|明显一点/.test(text)) {
     nextTuning.amplitude = clamp(nextTuning.amplitude * 1.3, 0.2, 3);
     changes.push('幅度增大');

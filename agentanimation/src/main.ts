@@ -668,9 +668,14 @@ animationElements.form.addEventListener('submit', (event) => {
       state.tuning = createDefaultTuning();
     } else {
       const outcome = applyFeedback(state.animationResult.plan, state.tuning, text);
+      // 回退类措辞与未识别的意见都不产生新结果：只提示，不重复生成。
+      if (outcome.plan === state.animationResult.plan && outcome.tuning === state.tuning) {
+        setStatus(outcome.message, true);
+        return;
+      }
       plan = outcome.plan;
       state.tuning = outcome.tuning;
-      if (!outcome.message.startsWith('未识别')) feedback = outcome.message;
+      feedback = outcome.message;
     }
     const selectedNodeId = animationElements.nodeTargetSelect.value;
     if (selectedNodeId) {
@@ -707,28 +712,19 @@ animationElements.form.addEventListener('submit', (event) => {
 animationElements.resetBtn.addEventListener('click', () => {
   const state = states.animation;
   if (!state.animationResult || !state.structure) return;
-  const structure = state.structure;
-  const previous = state.animationResult;
-  void runTask(async () => {
-    setProgress('animation', '重置动画改进', 8);
-    state.tuning = createDefaultTuning();
-    const plan: AnimationPlan = { ...previous.plan, structureVersion: structure.version };
-    const result = await viewer.generateAnimation(plan, state.tuning, (step, percent) =>
-      setProgress('animation', step, percent),
-    );
-    if (result.played) {
-      state.animationResult = {
-        plan,
-        tuning: state.tuning,
-        structureVersion: structure.version,
-        stale: false,
-      };
-      await captureProcessed('animation', true);
-      setStatus(`动画改进已重置（骨架 v${structure.version}）`);
-    } else {
-      setStatus(result.reason ?? '动画生成失败', true);
-    }
-  });
+  const confirmed = window.confirm('重置将清空已生成的骨骼动画与全部改进过程，且不可恢复，是否继续？');
+  if (!confirmed) return;
+  // 归零：丢弃生成动画与改进过程，保留已载入的模型与已构建的骨架结构。
+  viewer.clearGeneratedAnimation();
+  state.animationResult = null;
+  state.tuning = createDefaultTuning();
+  state.processedBytes = null;
+  state.savedName = '';
+  animationElements.input.value = '';
+  animationElements.nodeTargetSelect.value = '';
+  currentAction.textContent = '—';
+  updateUI();
+  setStatus('已重置：生成的骨骼动画与改进过程已清空，可重新描述动画');
 });
 
 startBtn.addEventListener('click', () => {
