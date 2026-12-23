@@ -403,6 +403,12 @@ export interface BoneRestTransform {
  */
 class RestPose {
   private readonly cache = new Map<string, THREE.Matrix4>();
+  private readonly directionTargets = new Map<string, THREE.Bone>();
+
+  /** 使用解剖关节作为骨段终点，避免把 twist/辅助分支误当成肘或腕。 */
+  setDirectionTarget(bone: THREE.Bone, target: THREE.Bone): void {
+    this.directionTargets.set(bone.uuid, target);
+  }
 
   constructor(
     private readonly root: THREE.Object3D,
@@ -410,6 +416,8 @@ class RestPose {
   ) {}
 
   matrix(object: THREE.Object3D): THREE.Matrix4 {
+    // 姿态计算使用模型根空间，根节点自身的显示旋转与缩放不参与骨骼换算。
+    if (object === this.root) return new THREE.Matrix4();
     const cached = this.cache.get(object.uuid);
     if (cached) return cached;
 
@@ -434,7 +442,9 @@ class RestPose {
   }
 
   quaternion(object: THREE.Object3D): THREE.Quaternion {
-    return new THREE.Quaternion().setFromRotationMatrix(this.matrix(object));
+    const quaternion = new THREE.Quaternion();
+    this.matrix(object).decompose(new THREE.Vector3(), quaternion, new THREE.Vector3());
+    return quaternion.normalize();
   }
 
   /** 骨骼自身的绑定局部四元数。 */
@@ -446,7 +456,8 @@ class RestPose {
   /** 骨骼指向子骨骼的绑定世界方向。 */
   direction(bone: THREE.Bone): THREE.Vector3 {
     const head = this.position(bone);
-    const child = bone.children.find((item) => (item as THREE.Bone).isBone);
+    const child = this.directionTargets.get(bone.uuid)
+      ?? bone.children.find((item) => (item as THREE.Bone).isBone);
     const tail = child ? this.position(child) : head.clone().add(new THREE.Vector3(0, 1, 0));
     const direction = tail.sub(head);
     return direction.lengthSq() < 1e-8 ? new THREE.Vector3(0, 1, 0) : direction.normalize();
@@ -509,8 +520,14 @@ function forearmRestPose(
     pose.direction(forearm),
     armTarget(upperArm, lift, pose),
   );
-  const upperWorld = pose.quaternion(upperArm).multiply(upperLocal);
-  return upperWorld.clone().invert().multiply(worldDelta).multiply(pose.quaternion(forearm));
+  // upperLocal 是完整局部姿态，须乘父节点绑定旋转，不能再乘上臂绑定世界旋转。
+  const upperWorld = (upperArm.parent ? pose.quaternion(upperArm.parent) : new THREE.Quaternion())
+    .multiply(upperLocal);
+  // 保留上臂到前臂父节点之间的辅助骨绑定变换。
+  const parentOffset = pose.quaternion(upperArm).invert()
+    .multiply(forearm.parent ? pose.quaternion(forearm.parent) : new THREE.Quaternion());
+  const parentWorld = upperWorld.multiply(parentOffset);
+  return parentWorld.invert().multiply(worldDelta).multiply(pose.quaternion(forearm)).normalize();
 }
 
 /** 把一条向外的骨骼链首段记为上臂，其后依次为前臂与手。 */
@@ -535,6 +552,8 @@ function assignArmChain(
 function resolveRoles(bones: THREE.Bone[], pose: RestPose): Map<string, SkeletonRole> {
   const roles = new Map<string, SkeletonRole>();
   for (const bone of bones) {
+    // 辅助骨可能沿用 Arm/ForeArm 名称，但不能作为独立肩肘关节驱动。
+    if (/twist|roll|helper|aux|辅助|扭转/i.test(bone.name)) continue;
     const role = roleForBone(bone.name);
     if (role) roles.set(bone.uuid, role);
   }
@@ -600,6 +619,26 @@ export function createGeneratedClip(
   // 以绑定姿态为基准计算自然姿态，避免读到正在播放的动画姿态
   const pose = new RestPose(root, boneRest);
   const roles = resolveRoles(bones, pose);
+  const upperForForearm = new Map<string, THREE.Bone>();
+  for (const forearm of bones) {
+    if (!FOREARM_ROLES.has(roles.get(forearm.uuid) ?? '')) continue;
+    let ancestor = forearm.parent;
+    while (ancestor && ancestor !== root && !UPPER_ARM_ROLES.has(roles.get(ancestor.uuid) ?? '')) {
+      ancestor = ancestor.parent;
+    }
+    if (!ancestor || ancestor === root || !(ancestor as THREE.Bone).isBone) continue;
+    const upper = ancestor as THREE.Bone;
+    upperForForearm.set(forearm.uuid, upper);
+    pose.setDirectionTarget(upper, forearm);
+    const side = roles.get(forearm.uuid)!.startsWith('left') ? 'left' : 'right';
+    const hand = bones.find((candidate) => {
+      if (roles.get(candidate.uuid) !== `${side}Hand`) return false;
+      let parent = candidate.parent;
+      while (parent && parent !== forearm) parent = parent.parent;
+      return parent === forearm;
+    });
+    if (hand) pose.setDirectionTarget(forearm, hand);
+  }
   const times = makeTimes(plan.duration);
   const tracks: THREE.KeyframeTrack[] = [];
   const usedNames = new Set<string>();
@@ -789,15 +828,15 @@ export function createGeneratedClip(
   for (const bone of bones) {
     if (usedNames.has(`${bone.uuid}.quaternion`)) continue;
     const role = roles.get(bone.uuid) ?? '';
-    const parent = bone.parent as THREE.Bone | null;
-    const upperArm = parent && parent.isBone && UPPER_ARM_ROLES.has(roles.get(parent.uuid) ?? '')
-      ? parent
-      : null;
+    const upperArm = upperForForearm.get(bone.uuid);
     let rest: THREE.Quaternion | null = null;
     if (UPPER_ARM_ROLES.has(role)) {
       rest = armRestPose(bone, tuning.lift, pose);
     } else if (FOREARM_ROLES.has(role) && upperArm) {
-      rest = forearmRestPose(upperArm, bone, tuning.lift, pose, armRestPose(upperArm, tuning.lift, pose));
+      const lift = plan.action === 'wave' && upperArm === upperArmBones()[0]
+        ? Math.PI * 0.75 + tuning.lift
+        : tuning.lift;
+      rest = forearmRestPose(upperArm, bone, lift, pose, armRestPose(upperArm, lift, pose));
     } else if (FOREARM_ROLES.has(role) || HAND_ROLES.has(role)) {
       rest = pose.localQuaternion(bone);
     }

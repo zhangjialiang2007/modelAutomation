@@ -1,0 +1,9 @@
+npm warn Unknown user config "home". This will stop working in the next major version of npm.
+npm warn Unknown user config "email". This will stop working in the next major version of npm.
+npm warn Unknown user config "electron_mirror". This will stop working in the next major version of npm.
+[2m16:49:44[22m [31m[1m[vite][22m[39m [31mhttp proxy error: /api/regions/versions?job=head[39m
+Error: read ECONNRESET
+    at TCP.onStreamRead (node:internal/stream_base_commons:216:20)
+[2m16:49:44[22m [31m[1m[vite][22m[39m [31mhttp proxy error: /api/regions/versions?job=head[39m
+Error: read ECONNRESET
+    at TCP.onStreamRead (node:internal/stream_base_commons:216:20)
