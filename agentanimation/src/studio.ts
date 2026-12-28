@@ -1,10 +1,12 @@
 import * as T from 'three';
+import { jointEditor } from './jointEditor';
+import { bvhTab } from './bvhTab';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BVHLoader } from 'three/addons/loaders/BVHLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { identify, library, roles, transfer, type Rig } from './retarget';
+import { breathing, identify, library, prepareShoulders, roles, transfer, type Rig } from './retarget';
 
 document.title='动作重定向';
 document.body.innerHTML=`<style>
@@ -33,11 +35,34 @@ new ResizeObserver(()=>{
 const motions=library(), clips=el<HTMLSelectElement>('clips');
 const fixed=el<HTMLInputElement>('fixed'), pause=el<HTMLButtonElement>('pause'),save=el<HTMLButtonElement>('save');
 let target:Rig|undefined, mixer:T.AnimationMixer|undefined, action:T.AnimationAction|undefined;
+let overlay:T.AnimationAction|undefined, output:T.AnimationClip|undefined, helper:T.SkeletonHelper|undefined;
+let shoulders:ReturnType<typeof prepareShoulders>|undefined;
+function refreshSkeleton(){
+  if(helper){scene.remove(helper);helper.dispose();}
+  helper=new T.SkeletonHelper(target!.root);helper.visible=skeleton.checked;helper.renderOrder=100;
+  scene.add(helper);
+}
 const clock=new T.Clock();
-renderer.setAnimationLoop(()=>{const dt=clock.getDelta();mixer?.update(Math.min(dt,.1));renderer.render(scene,camera);});
+function importBvh(text:string,filename:string){
+  const {skeleton,clip}=new BVHLoader().parse(text);
+  if(!skeleton.bones[0]||!clip?.duration)throw Error('BVH 需要有效骨架和至少两帧动作');
+  const source=identify(skeleton.bones[0]);
+  const label=filename+' · '+(clip.name||'BVH');
+  motions.push({source,label,tags:[clip.name,filename,'bvh'].filter(Boolean),clip});
+  clips.add(new Option(label));clips.selectedIndex=motions.length-1;change();
+}
+const drawBvh=bvhTab(view,controls,(text,filename)=>{
+  importBvh(text,filename);
+  if(target)play();else status.value='已选中编辑后的 BVH，请导入目标模型并点击重定向';
+});
+renderer.setAnimationLoop(()=>{
+  const dt=clock.getDelta();if(drawBvh(renderer))return;
+  mixer?.update(Math.min(dt,.1));renderer.render(scene,camera);editor.update();
+});
 function reset(){
   mixer?.stopAllAction();if(target)mixer?.uncacheRoot(target.root);
-  mixer=undefined;action=undefined;pause.disabled=save.disabled=true;pause.textContent='暂停';
+  if(shoulders){shoulders.restore();shoulders=undefined;refreshSkeleton();}
+  mixer=undefined;action=overlay=undefined;output=undefined;pause.disabled=save.disabled=true;pause.textContent='暂停';
   status.value='请点击重定向并播放';
 }
 function mapping(id:string,rig:Rig){
@@ -51,7 +76,60 @@ function mapping(id:string,rig:Rig){
     label.append(select);panel.append(label);
   }
 }
-function change(){reset();mapping('sourceMap',motions[clips.selectedIndex].source);}
+const breath=document.createElement('input');breath.type='checkbox';
+const option=document.createElement('label');option.append(breath,' 垂手站立 + 叠加呼吸（固定根骨）');
+const layersPanel=document.createElement('div');
+layersPanel.innerHTML='<select aria-label="分层预览"><option value="both">垂手 + 呼吸</option><option value="base">仅 Base · 垂手</option><option value="breath">仅 Additive · 呼吸</option></select>';
+const preview=layersPanel.querySelector('select')!;
+const pivot=document.createElement('select');
+pivot.setAttribute('aria-label','垂手旋转点');
+pivot.add(new Option('原上臂关节 · 肩段缩至 1/3','shortOuter'));
+pivot.add(new Option('旋转点：自动识别','auto'));
+pivot.add(new Option('旋转点：内侧肩关节（向躯干移一级）','inner'));
+pivot.add(new Option('旋转点：原上臂关节','outer'));
+pivot.add(new Option('双关节 · 肩部辅助骨（原长）','dual',true,true),0);
+const tuning=document.createElement('div');
+function slider(title:string,value:number,min:number,max:number){
+  const label=document.createElement('label'), text=document.createElement('span'), input=document.createElement('input');
+  input.type='range';input.min=String(min);input.max=String(max);input.value=String(value);
+  const update=()=>{text.textContent=`${title}：${input.value}%`;};
+  input.oninput=update;update();label.append(text,input);tuning.append(label);return input;
+}
+const locationRatio=slider('辅助骨位置（从内侧算起）',20,5,95);
+const rotationRatio=slider('辅助骨旋转占比',25,0,100);
+const radiusRatio=slider('过渡半径（相对肩段长度）',100,30,250);
+const smoothing=document.createElement('input');smoothing.type='checkbox';smoothing.checked=true;
+const smoothLabel=document.createElement('label');smoothLabel.append(smoothing,' 平滑肩部权重');tuning.append(smoothLabel);
+layersPanel.append(pivot,tuning);
+tuning.onchange=()=>{if(target)play();};
+pivot.onchange=()=>{tuning.hidden=pivot.value!=='dual';if(target)play();};
+const skeleton=document.createElement('input');skeleton.type='checkbox';
+const show=document.createElement('label');show.append(skeleton,' 显示骨架');
+fixed.parentElement!.before(option,layersPanel,show,document.createElement('br'));
+let previousPivot=pivot.value;
+const manualPivot=new Option('按拖动后的目标骨架重定向','manual');
+const editor=jointEditor(renderer.domElement,camera,show,reset,active=>{
+  skeleton.disabled=active;
+  if(helper)helper.visible=active||skeleton.checked;
+},edited=>{
+  if(edited&&!pivot.disabled){
+    previousPivot=pivot.value;
+    pivot.add(manualPivot);pivot.value='manual';
+  }else if(!edited&&pivot.disabled){
+    manualPivot.remove();pivot.value=previousPivot;
+  }
+  pivot.disabled=edited;tuning.hidden=pivot.value!=='dual';
+});
+skeleton.onchange=()=>{if(helper)helper.visible=skeleton.checked;};
+function mode(){reset();fixed.disabled=breath.checked;layersPanel.hidden=!breath.checked;preview.value='both';}
+preview.onchange=()=>{if(target)play();};
+breath.onchange=mode;
+function change(){
+  const motion=motions[clips.selectedIndex];
+  option.hidden=!motion.tags.includes('bvh');
+  breath.checked=!option.hidden && /呼吸|breath/i.test(motion.label);
+  mode();mapping('sourceMap',motion.source);
+}
 motions.forEach(m=>clips.add(new Option(m.label)));change();clips.onchange=change;fixed.onchange=reset;
 status.value='请导入 GLB 或 FBX 目标模型';
 function report(e:unknown){status.value=e instanceof Error?e.message:String(e);}
@@ -63,16 +141,7 @@ for(const id of ['model','motion']){
     try{
       const data=await file.arrayBuffer();
       if(id==='motion' && /\.bvh$/i.test(file.name)){
-        const parsed=new BVHLoader().parse(new TextDecoder().decode(data));
-        const root=parsed.skeleton.bones[0];
-        if(!root)throw Error('BVH 文件没有骨骼');
-        const rig=identify(root);
-        if(!rig.bones.length)throw Error('BVH 文件中没有可识别的人形骨架');
-        const clip=parsed.clip;
-        if(!clip || !clip.duration)throw Error('BVH 文件没有动画片段');
-        const label=file.name+' · '+(clip.name||'BVH');
-        motions.push({source:rig,label,tags:[clip.name,file.name,'bvh'].filter(Boolean),clip});
-        clips.add(new Option(label));clips.selectedIndex=motions.length-1;change();
+        importBvh(new TextDecoder().decode(data),file.name);
       }else{
         const loaded=/\.fbx$/i.test(file.name)?new FBXLoader().parse(data,''):await new GLTFLoader().parseAsync(data,'');
         const root=loaded instanceof T.Object3D?loaded:loaded.scene;
@@ -99,6 +168,7 @@ for(const id of ['model','motion']){
         const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()).length();
         if(!Number.isFinite(size)||!size)throw Error('模型尺寸无效');
         reset();if(target)scene.remove(target.root);target=rig;scene.add(root);
+        refreshSkeleton();editor.load(rig);
         box.getCenter(controls.target);camera.position.copy(controls.target);camera.position.z+=size*1.6;
         camera.near=size/1000;camera.far=size*100;camera.updateProjectionMatrix();controls.update();mapping('targetMap',rig);
         }
@@ -107,31 +177,56 @@ for(const id of ['model','motion']){
   };
 }
 function play(){
-  reset();if(!target){status.value='请先导入目标模型';return;}
+  editor.close();reset();if(!target){status.value='请先导入目标模型';return;}
   try{
     const motion=motions[clips.selectedIndex];
-    const clip=transfer(motion,target,fixed.checked);
-    mixer=new T.AnimationMixer(target.root);action=mixer.clipAction(clip).play();
-    status.value=`${motion.label} · ${clip.duration.toFixed(2)} 秒`;pause.disabled=save.disabled=false;
-  }catch(e){report(e);}
+    if(breath.checked && pivot.value==='dual'){
+      shoulders=prepareShoulders(target,+locationRatio.value/100,+radiusRatio.value/100,smoothing.checked);
+      refreshSkeleton();
+    }
+    const split=shoulders?{helpers:shoulders.helpers,share:+rotationRatio.value/100}:undefined;
+    target.root.updateWorldMatrix(true,true);
+    const pivotMode=split||pivot.value==='manual'?'outer':pivot.value;
+    const layers=breath.checked?breathing(motion,target,pivotMode,split):null;
+    const clip=layers?.clip??transfer(motion,target,fixed.checked);
+    mixer=new T.AnimationMixer(target.root);
+    action=mixer.clipAction(layers?(preview.value==='breath'?layers.breath:layers.idle):clip).play();
+    overlay=layers && preview.value==='both'?mixer.clipAction(layers.breath).play():undefined;
+    output=clip;mixer.update(0);
+    status.value=`${motion.label} · ${clip.duration.toFixed(2)} 秒`+(layers?` · ${layers.diagnosis} · 旋转点：${layers.pivots.map(p=>p.name).join(' / ')}`:'');
+    if(shoulders)status.value+=` · 左/右肩调整顶点：${shoulders.counts.join(' / ')}`;
+    pause.disabled=false;save.disabled=!!layers && preview.value!=='both';
+  }catch(e){reset();report(e);}
 }
 el('run').onclick=play;
 document.querySelector('form')!.onsubmit=e=>{
   e.preventDefault();const text=el<HTMLInputElement>('query').value.toLowerCase().trim();
+  // 已选呼吸 BVH 时，检索“呼吸”不能被内置的自然站立标签抢先匹配。
+  if(breath.checked && /呼吸|breath/.test(text)){play();return;}
   const i=motions.findIndex(m=>[m.label,...m.tags].some(t=>text.includes(t.toLowerCase())));
   if(i<0){status.value='没有匹配的动作，请从动作库选择';return;}
   clips.selectedIndex=i;change();play();
 };
-pause.onclick=()=>{if(action){action.paused=!action.paused;pause.textContent=action.paused?'继续':'暂停';}};
+pause.onclick=()=>{
+  if(!action)return;
+  action.paused=!action.paused;
+  if(overlay)overlay.paused=action.paused;
+  pause.textContent=action.paused?'继续':'暂停';
+};
 save.onclick=async()=>{
-  if(!action||!target||!mixer)return;
+  if(!action||!target||!mixer||!output)return;
   const current=action, time=current.time, paused=current.paused, root=target.root;
-  const clip=current.getClip();current.stop();
+  const clip=output, actions=overlay?[current,overlay]:[current];
+  mixer.stopAllAction();
   const panel=document.querySelector('aside')!;panel.inert=true;
   try{
     root.updateMatrixWorld(true);
     const data=await new GLTFExporter().parseAsync(root,{binary:true,animations:[clip],onlyVisible:false});
     if(!(data instanceof ArrayBuffer))throw Error('导出失败');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download='retarget.glb';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-  }catch(e){report(e);}finally{panel.inert=false;current.play();current.time=time;current.paused=paused;mixer.update(0);}
+  }catch(e){report(e);}finally{
+    panel.inert=false;
+    for(const layer of actions){layer.play();layer.time=time;layer.paused=paused;}
+    mixer.update(0);
+  }
 };

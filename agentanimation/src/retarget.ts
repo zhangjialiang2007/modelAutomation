@@ -17,6 +17,19 @@ export function identify(root:T.Object3D):Rig {
     const role = roleForBone(o.name)?.replace(/(left|right)Arm$/, '$1UpperArm').replace(/(left|right)Leg$/, '$1Thigh');
     if (role && (!map.has(role) || /hips|pelvis|head|髋|骨盆|头/i.test(o.name))) map.set(role,o);
   });
+  // 关节式命名 Shoulder → Elbow → Wrist 中，Shoulder 本身就是上臂旋转中心。
+  for(const side of ['left','right']){
+    const shoulder=map.get(side+'Clavicle'), elbow=map.get(side+'Forearm');
+    if(!map.has(side+'UpperArm') && shoulder && elbow && /shoulder|肩/i.test(shoulder.name) && shoulder.getObjectById(elbow.id)){
+      map.set(side+'UpperArm',shoulder);
+      map.delete(side+'Clavicle');
+    }
+    const thigh=map.get(side+'Thigh');
+    if(thigh && !map.has(side+'Calf')){
+      const shin=bones.find(o=>o!==thigh && roleForBone(o.name)===side+'Leg' && thigh.getObjectById(o.id));
+      if(shin)map.set(side+'Calf',shin);
+    }
+  }
   return {root,bones,map};
 }
 
@@ -52,6 +65,123 @@ function reference(rig:Rig) {
   const height = p('hips').distanceTo(p('leftFoot'));
   if (!(height>0)) throw Error('髋部与脚部映射无效');
   return {basis,rest,height};
+}
+
+// 某些骨架把 Arm 命名在骨段末端。仅对垂手姿态重定位旋转中心，不改变原始绑定和映射。
+function shoulderPivots(target:Rig,mode:string){
+  const {map}=target;
+  const arms=['left','right'].map(side=>map.get(side+'UpperArm')!);
+  const parents=arms.map(arm=>arm.parent);
+  const valid=parents.every((p,i)=>p instanceof T.Bone && p!==parents[1-i] &&
+    !p.getObjectById(arms[1-i].id) && p!==map.get('spine') && pos(p).distanceTo(pos(arms[i]))>1e-6);
+  if(mode==='inner'&&!valid)throw Error('未找到左右独立的内侧肩关节，请检查目标骨骼映射');
+  if(!valid||mode==='outer')return arms;
+  // 标准锁骨起点靠近中线；若父节点已在肩宽处且下一段接近上臂长度，优先用内侧点。
+  const span=pos(arms[0]).distanceTo(pos(arms[1]));
+  const inner=parents as T.Bone[];
+  const shifted=pos(inner[0]).distanceTo(pos(inner[1]))>span*.4 && inner.every((p,i)=>{
+    const elbow=map.get((i?'right':'left')+'Forearm')!;
+    return pos(p).distanceTo(pos(arms[i]))>pos(arms[i]).distanceTo(pos(elbow))*.55;
+  });
+  return mode==='inner'||shifted?inner:arms;
+}
+
+// BVHLoader 已按文件声明的通道顺序合成四元数。用相对首帧的角距离诊断，避免欧拉角跨界。
+export { prepareShoulders } from './shoulders';
+export function breathing(motion:Motion,target:Rig,pivotMode='auto',split?:{helpers:T.Bone[],share:number}) {
+  const {source,clip,label}=motion;
+  if (!(clip.duration>0 && clip.duration<=300)) throw Error('请选择不超过 5 分钟的有效动作');
+  const a=reference(source), b=reference(target);
+  const keys=new Map([...source.map].map(([key,bone])=>[bone.name,key]));
+  const tracks=new Map(clip.tracks.map(t=>[t.name,t]));
+  const groups=new Map<string,T.KeyframeTrack[]>();
+  let biased=false, active=false;
+  const q=new T.Quaternion();
+  for(const bone of source.bones){
+    const track=tracks.get(bone.name+'.quaternion');
+    if(!track)continue;
+    const key=keys.get(bone.name) ?? roleForBone(bone.name);
+    const first=new T.Quaternion().fromArray(track.values).normalize();
+    // 对齐四元数符号再统计均值长度；小角度下弦长标准差的两倍近似旋转标准差。
+    const sum=new T.Vector4(0,0,0,0);
+    let peak=0;
+    for(let i=0;i<track.values.length;i+=4){
+      q.fromArray(track.values,i).normalize();
+      if(first.dot(q)<0)q.set(-q.x,-q.y,-q.z,-q.w);
+      sum.x+=q.x;sum.y+=q.y;sum.z+=q.z;sum.w+=q.w;
+      peak=Math.max(peak,T.MathUtils.radToDeg(first.angleTo(q)));
+    }
+    const std=T.MathUtils.radToDeg(2*Math.sqrt(Math.max(0,1-sum.lengthSq()/track.times.length**2)));
+    const torso=key==='spine'||key?.endsWith('Clavicle');
+    if(!Number.isFinite(std)||peak>(torso?15:4)) throw Error('检测到较大动作，请切换为普通重定向');
+    if(!torso){
+      if(std<.01 && first.angleTo(new T.Quaternion())>0.01)biased=true;
+      continue;
+    }
+    if(std<.01||!key||!target.map.has(key))continue;
+    active=true;
+    const list=groups.get(key)??[];list.push(track);groups.set(key,list);
+  }
+  if(!active)throw Error('未检测到可映射的脊柱或锁骨呼吸曲线');
+
+  // Base：以目标骨架自身的上下、左右轴建立垂手姿态，前臂跟随上臂，不修改绑定矩阵。
+  const base:T.KeyframeTrack[]=[], additive:T.KeyframeTrack[]=[];
+  const shorten=pivotMode==='shortOuter';
+  const pivots=shoulderPivots(target,shorten?'outer':pivotMode);
+  for(const [index,arm] of pivots.entries()){
+    const side=index?'right':'left';
+    const across=new T.Vector3(index?-1:1,0,0).applyQuaternion(b.basis);
+    const down=new T.Vector3(0,-1,0).applyQuaternion(b.basis).addScaledVector(across,.1).normalize();
+    const outer=target.map.get(side+'UpperArm')!;
+    // 内侧点作为旋转中心时，原上臂节点随父骨移动，不再单独旋转。
+    const end=arm===outer?target.map.get(side+'Forearm')!:outer;
+    const direction=pos(end).sub(pos(arm));
+    if(arm===target.map.get(side+'Clavicle'))groups.delete(side+'Clavicle');
+    const inverse=arm.parent!.matrixWorld.clone().invert();
+    const swing=new T.Quaternion().setFromUnitVectors(direction.transformDirection(inverse),down.transformDirection(inverse));
+    if(split){
+      const helper=split.helpers[index];
+      if(helper!==arm.parent)throw Error('肩部辅助骨层级异常');
+      const partial=new T.Quaternion().slerp(swing,split.share);
+      base.push(new T.QuaternionKeyframeTrack(helper.uuid+'.quaternion',[0],partial.toArray()));
+      swing.premultiply(partial.invert());
+    }
+    const local=swing.multiply(arm.quaternion).normalize();
+    base.push(new T.QuaternionKeyframeTrack(arm.uuid+'.quaternion',[0],local.toArray()));
+    if(shorten){
+      // 只缩短父关节到旋转点的局部偏移，不缩放下游骨骼。
+      const offset=arm.position.clone().divideScalar(3);
+      base.push(new T.VectorKeyframeTrack(arm.uuid+'.position',[0],offset.toArray()));
+    }
+  }
+  if(!groups.size)throw Error('呼吸曲线仅在已用作旋转点的锁骨上，请切换为原上臂关节');
+  // 每根源骨先去掉首帧偏置，再合并脊柱链，避免静态旋转改变下一根骨的增量轴。
+  const baked:T.KeyframeTrack[]=[];
+  for(const [key,list] of groups){
+    const bone=target.map.get(key)!, times=list[0].times, values:number[]=[], absolute:number[]=[];
+    const armKeys=key==='spine'?['leftUpperArm','rightUpperArm']:[key.replace('Clavicle','UpperArm')];
+    if(!armKeys.every(k=>bone.getObjectById(target.map.get(k)!.id)))
+      throw Error(`请检查 ${key} 映射：呼吸骨必须位于上臂的父级链上`);
+    const axis=rot(bone).invert().multiply(b.basis).multiply(a.basis.clone().invert());
+    const inverse=axis.clone().invert(), bias=list.map(t=>new T.Quaternion().fromArray(t.values).normalize().invert());
+    const delta=new T.Quaternion();
+    for(let i=0;i<times.length;i++){
+      delta.identity();
+      for(let j=0;j<list.length;j++)delta.multiply(q.fromArray(list[j].values,i*4).multiply(bias[j]));
+      delta.premultiply(axis).multiply(inverse).normalize();
+      if(delta.w<0)delta.set(-delta.x,-delta.y,-delta.z,-delta.w);
+      values.push(...delta.toArray());
+      absolute.push(...q.copy(bone.quaternion).multiply(delta).toArray());
+    }
+    additive.push(new T.QuaternionKeyframeTrack(bone.uuid+'.quaternion',times,values));
+    baked.push(new T.QuaternionKeyframeTrack(bone.uuid+'.quaternion',times,absolute));
+  }
+  // Three.js 预览用独立的局部增量；GLB 不保存混合模式，导出时使用绝对局部旋转。
+  const idle=new T.AnimationClip('Base',clip.duration,base);
+  const breath=new T.AnimationClip('Breath',clip.duration,additive,T.AdditiveAnimationBlendMode);
+  const result=new T.AnimationClip(label,clip.duration,[...base,...baked]);
+  if(!result.validate()||!breath.validate())throw Error('呼吸动作包含无效采样');
+  return {idle,breath,clip:result,pivots,diagnosis:biased?'已剥离站姿偏置':'无明显四肢偏置'};
 }
 
 export function transfer({source,clip,label}:Motion,target:Rig,inPlace=true) {

@@ -60,9 +60,9 @@ type BodyPart =
 function partFor(core: string): BodyPart | null {
   if (/clavicle|shoulder|锁骨|肩/.test(core)) return 'clavicle';
   if (/upper.?arm|上臂/.test(core)) return 'upperArm';
-  if (/fore.?arm|lower.?arm|前臂/.test(core)) return 'forearm';
+  if (/fore.?arm|lower.?arm|elbow|前臂|肘/.test(core)) return 'forearm';
   if (/hand|wrist|手/.test(core)) return 'hand';
-  if (/thigh|upper.?leg|大腿/.test(core)) return 'thigh';
+  if (/thigh|upper.?leg|up.?leg|大腿/.test(core)) return 'thigh';
   if (/calf|shin|lower.?leg|小腿/.test(core)) return 'calf';
   if (/foot|ankle|脚/.test(core)) return 'foot';
   if (/arm|臂/.test(core)) return 'arm';
