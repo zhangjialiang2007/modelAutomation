@@ -88,7 +88,12 @@ function shoulderPivots(target:Rig,mode:string){
 
 // BVHLoader 已按文件声明的通道顺序合成四元数。用相对首帧的角距离诊断，避免欧拉角跨界。
 export { prepareShoulders } from './shoulders';
-export function breathing(motion:Motion,target:Rig,pivotMode='auto',split?:{helpers:T.Bone[],share:number}) {
+export function poseTracks(pose:Map<T.Bone,T.Quaternion>){
+  return Array.from(pose,([b,q])=>new T.QuaternionKeyframeTrack(b.uuid+'.quaternion',[0],q.toArray()));
+}
+type Split={helpers:T.Bone[],share:number};
+export type BreathSettings={pose?:Map<T.Bone,T.Quaternion>,amount?:number,spine?:boolean,clavicles?:boolean};
+export function breathing(motion:Motion,target:Rig,pivotMode='auto',split?:Split,settings:BreathSettings={}) {
   const {source,clip,label}=motion;
   if (!(clip.duration>0 && clip.duration<=300)) throw Error('请选择不超过 5 分钟的有效动作');
   const a=reference(source), b=reference(target);
@@ -113,6 +118,8 @@ export function breathing(motion:Motion,target:Rig,pivotMode='auto',split?:{help
     }
     const std=T.MathUtils.radToDeg(2*Math.sqrt(Math.max(0,1-sum.lengthSq()/track.times.length**2)));
     const torso=key==='spine'||key?.endsWith('Clavicle');
+    if(key==='spine'&&settings.spine===false||key?.endsWith('Clavicle')&&settings.clavicles===false)continue;
+    if(settings.pose&&!torso)continue;
     if(!Number.isFinite(std)||peak>(torso?15:4)) throw Error('检测到较大动作，请切换为普通重定向');
     if(!torso){
       if(std<.01 && first.angleTo(new T.Quaternion())>0.01)biased=true;
@@ -127,7 +134,8 @@ export function breathing(motion:Motion,target:Rig,pivotMode='auto',split?:{help
   // Base：以目标骨架自身的上下、左右轴建立垂手姿态，前臂跟随上臂，不修改绑定矩阵。
   const base:T.KeyframeTrack[]=[], additive:T.KeyframeTrack[]=[];
   const shorten=pivotMode==='shortOuter';
-  const pivots=shoulderPivots(target,shorten?'outer':pivotMode);
+  const pivots=settings.pose?[]:shoulderPivots(target,shorten?'outer':pivotMode);
+  if(settings.pose)base.push(...poseTracks(settings.pose));
   for(const [index,arm] of pivots.entries()){
     const side=index?'right':'left';
     const across=new T.Vector3(index?-1:1,0,0).applyQuaternion(b.basis);
@@ -170,8 +178,9 @@ export function breathing(motion:Motion,target:Rig,pivotMode='auto',split?:{help
       for(let j=0;j<list.length;j++)delta.multiply(q.fromArray(list[j].values,i*4).multiply(bias[j]));
       delta.premultiply(axis).multiply(inverse).normalize();
       if(delta.w<0)delta.set(-delta.x,-delta.y,-delta.z,-delta.w);
+      if(settings.amount!==undefined)delta.slerp(new T.Quaternion(),1-settings.amount);
       values.push(...delta.toArray());
-      absolute.push(...q.copy(bone.quaternion).multiply(delta).toArray());
+      absolute.push(...q.copy(settings.pose?.get(bone)??bone.quaternion).multiply(delta).toArray());
     }
     additive.push(new T.QuaternionKeyframeTrack(bone.uuid+'.quaternion',times,values));
     baked.push(new T.QuaternionKeyframeTrack(bone.uuid+'.quaternion',times,absolute));
@@ -179,7 +188,8 @@ export function breathing(motion:Motion,target:Rig,pivotMode='auto',split?:{help
   // Three.js 预览用独立的局部增量；GLB 不保存混合模式，导出时使用绝对局部旋转。
   const idle=new T.AnimationClip('Base',clip.duration,base);
   const breath=new T.AnimationClip('Breath',clip.duration,additive,T.AdditiveAnimationBlendMode);
-  const result=new T.AnimationClip(label,clip.duration,[...base,...baked]);
+  const animated=new Set(baked.map(t=>t.name));
+  const result=new T.AnimationClip(label,clip.duration,[...base.filter(t=>!animated.has(t.name)),...baked]);
   if(!result.validate()||!breath.validate())throw Error('呼吸动作包含无效采样');
   return {idle,breath,clip:result,pivots,diagnosis:biased?'已剥离站姿偏置':'无明显四肢偏置'};
 }

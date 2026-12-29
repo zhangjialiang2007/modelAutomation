@@ -1,12 +1,13 @@
 import * as T from 'three';
 import { jointEditor } from './jointEditor';
 import { bvhTab } from './bvhTab';
+import { poseEditor } from './poseEditor';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BVHLoader } from 'three/addons/loaders/BVHLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { breathing, identify, library, prepareShoulders, roles, transfer, type Rig } from './retarget';
+import { breathing, identify, library, poseTracks, prepareShoulders, roles, transfer, type Rig } from './retarget';
 
 document.title='动作重定向';
 document.body.innerHTML=`<style>
@@ -57,7 +58,7 @@ const drawBvh=bvhTab(view,controls,(text,filename)=>{
 });
 renderer.setAnimationLoop(()=>{
   const dt=clock.getDelta();if(drawBvh(renderer))return;
-  mixer?.update(Math.min(dt,.1));renderer.render(scene,camera);editor.update();
+  mixer?.update(Math.min(dt,.1));renderer.render(scene,camera);editor.update();poses.update();
 });
 function reset(){
   mixer?.stopAllAction();if(target)mixer?.uncacheRoot(target.root);
@@ -121,7 +122,30 @@ const editor=jointEditor(renderer.domElement,camera,show,reset,active=>{
   pivot.disabled=edited;tuning.hidden=pivot.value!=='dual';
 });
 skeleton.onchange=()=>{if(helper)helper.visible=skeleton.checked;};
-function mode(){reset();fixed.disabled=breath.checked;layersPanel.hidden=!breath.checked;preview.value='both';}
+const masks=document.createElement('div');
+masks.innerHTML='<label><input type="checkbox" checked> 脊柱 / 胸腔</label>　<label><input type="checkbox"> 锁骨</label>';
+const [spine,clavicles]=masks.querySelectorAll('input');
+const strength=slider('呼吸幅度',40,0,100);masks.append(strength.parentElement!);
+const usePose=document.createElement('input');usePose.type='checkbox';
+const poseLabel=document.createElement('label');poseLabel.append(usePose,' 使用已应用的自定义站姿');poseLabel.hidden=true;
+preview.before(poseLabel,masks);
+function syncPose(){
+  pivot.hidden=usePose.checked;tuning.hidden=usePose.checked||pivot.value!=='dual';
+}
+usePose.onchange=()=>{syncPose();play();};masks.onchange=()=>{if(target)play();};
+const poses=poseEditor(el('poseWorkspace'),view,camera,()=>{editor.close();reset();},withBreath=>{
+  poseLabel.hidden=false;usePose.checked=true;syncPose();
+  if(withBreath&&!option.hidden){breath.checked=true;mode();play();return;}
+  playPose();
+  if(withBreath)status.value+=' · 请导入呼吸 BVH，开启呼吸分层后播放';
+});
+function playPose(){
+  const current=poses.current();if(!current||!target)return;
+  editor.close();reset();output=new T.AnimationClip('Idle',1,poseTracks(current));
+  mixer=new T.AnimationMixer(target.root);action=mixer.clipAction(output).play();mixer.update(0);
+  save.disabled=false;status.value='自定义站姿 · 静态预览';
+}
+function mode(){reset();fixed.disabled=breath.checked;layersPanel.hidden=!breath.checked;preview.value='both';syncPose();}
 preview.onchange=()=>{if(target)play();};
 breath.onchange=mode;
 function change(){
@@ -168,7 +192,8 @@ for(const id of ['model','motion']){
         const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()).length();
         if(!Number.isFinite(size)||!size)throw Error('模型尺寸无效');
         reset();if(target)scene.remove(target.root);target=rig;scene.add(root);
-        refreshSkeleton();editor.load(rig);
+        refreshSkeleton();editor.load(rig);poseLabel.hidden=true;usePose.checked=false;syncPose();
+        poses.load(rig,file.name+':'+file.size);
         box.getCenter(controls.target);camera.position.copy(controls.target);camera.position.z+=size*1.6;
         camera.near=size/1000;camera.far=size*100;camera.updateProjectionMatrix();controls.update();mapping('targetMap',rig);
         }
@@ -180,20 +205,22 @@ function play(){
   editor.close();reset();if(!target){status.value='请先导入目标模型';return;}
   try{
     const motion=motions[clips.selectedIndex];
-    if(breath.checked && pivot.value==='dual'){
+    const custom=usePose.checked?poses.current():undefined;
+    if(breath.checked && !custom && pivot.value==='dual'){
       shoulders=prepareShoulders(target,+locationRatio.value/100,+radiusRatio.value/100,smoothing.checked);
       refreshSkeleton();
     }
     const split=shoulders?{helpers:shoulders.helpers,share:+rotationRatio.value/100}:undefined;
     target.root.updateWorldMatrix(true,true);
     const pivotMode=split||pivot.value==='manual'?'outer':pivot.value;
-    const layers=breath.checked?breathing(motion,target,pivotMode,split):null;
+    const layers=breath.checked?breathing(motion,target,pivotMode,split,{pose:custom,amount:+strength.value/100,spine:spine.checked,clavicles:clavicles.checked}):null;
     const clip=layers?.clip??transfer(motion,target,fixed.checked);
     mixer=new T.AnimationMixer(target.root);
     action=mixer.clipAction(layers?(preview.value==='breath'?layers.breath:layers.idle):clip).play();
     overlay=layers && preview.value==='both'?mixer.clipAction(layers.breath).play():undefined;
     output=clip;mixer.update(0);
     status.value=`${motion.label} · ${clip.duration.toFixed(2)} 秒`+(layers?` · ${layers.diagnosis} · 旋转点：${layers.pivots.map(p=>p.name).join(' / ')}`:'');
+    if(layers&&custom)status.value=`${motion.label} · 自定义站姿 · 呼吸 ${strength.value}%`;
     if(shoulders)status.value+=` · 左/右肩调整顶点：${shoulders.counts.join(' / ')}`;
     pause.disabled=false;save.disabled=!!layers && preview.value!=='both';
   }catch(e){reset();report(e);}

@@ -31,12 +31,19 @@ export function bvhTab(view:HTMLElement,modelControls:OrbitControls,send:(text:s
   let doc:ReturnType<typeof readBvh>|undefined, selected:T.Bone,helper:T.SkeletonHelper|undefined;
   let filename='',cancel:(()=>void)|undefined;
   const dots=new Map<T.Bone,HTMLSpanElement>(),history:Array<()=>void>=[];
-  function switchTo(active:boolean){
-    cancel?.();panel.hidden=surface.hidden=!active;model.hidden=active;modelControls.enabled=!active;
+  const pose=document.createElement('button'),workspace=document.createElement('div');
+  pose.textContent='动作编辑';models.after(pose);aside.append(workspace);
+  function switchTo(active:boolean,posing=false){
+    if(!workspace.hidden&&!posing)workspace.dispatchEvent(new Event('leave'));
+    cancel?.();panel.hidden=surface.hidden=!active;model.hidden=active||posing;modelControls.enabled=!active;
+    workspace.hidden=!posing;pose.setAttribute('aria-pressed',String(posing));
+    if(posing)workspace.dispatchEvent(new Event('enter'));
     surface.classList.toggle('bvh-active',active);
-    models.setAttribute('aria-pressed',String(!active));edit.setAttribute('aria-pressed',String(active));aside.scrollTop=0;
+    models.setAttribute('aria-pressed',String(!active&&!posing));edit.setAttribute('aria-pressed',String(active));aside.scrollTop=0;
   }
+  pose.onclick=()=>{if(workspace.hidden)switchTo(false,true);};
   models.onclick=()=>switchTo(false);edit.onclick=()=>switchTo(true);switchTo(false);
+  workspace.id='poseWorkspace';workspace.addEventListener('done',()=>switchTo(false));
   function info(){
     if(!doc)return;
     offset.value='OFFSET  '+selected.position.toArray().map(n=>n.toFixed(3)).join('  ');
